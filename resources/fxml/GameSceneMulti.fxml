@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.layout.AnchorPane?>
+
+<ScrollPane fx:id="scroll" prefViewportWidth="800" prefViewportHeight="600"
+    xmlns:fx="http://javafx.com/fxml" fx:controller="com.game01.controller.GameSceneControllerMulti">
+    <content>
+        <AnchorPane fx:id="mapRoot" prefWidth="800" prefHeight="2000"/>
+    </content>
+</ScrollPane>

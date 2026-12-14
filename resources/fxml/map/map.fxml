@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Point3D?>
+<?import javafx.scene.layout.AnchorPane?>
+<?import javafx.scene.shape.Rectangle?>
+
+<AnchorPane fx:id="mapPane" maxHeight="-Infinity" maxWidth="-Infinity" minHeight="-Infinity" minWidth="-Infinity" prefHeight="2000.0" prefWidth="800.0" xmlns="http://javafx.com/javafx/23.0.1" xmlns:fx="http://javafx.com/fxml/1" fx:controller="com.game01.map.MapController">
+   <children>
+      <Rectangle fx:id="startPoint" arcHeight="5.0" arcWidth="5.0" fill="DODGERBLUE" height="50.0" layoutX="411.0" layoutY="1813.0" opacity="0.18" stroke="BLACK" strokeType="INSIDE" width="250.0" />
+      <Rectangle fx:id="endPoint" fill="yellow" height="50" layoutX="57.0" layoutY="1030" width="50" />
+      
+   </children>
+   <rotationAxis>
+      <Point3D />
+   </rotationAxis>
+</AnchorPane>
