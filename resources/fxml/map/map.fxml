@@ -6,9 +6,29 @@
 
 <AnchorPane fx:id="mapPane" maxHeight="-Infinity" maxWidth="-Infinity" minHeight="-Infinity" minWidth="-Infinity" prefHeight="2000.0" prefWidth="800.0" xmlns="http://javafx.com/javafx/23.0.1" xmlns:fx="http://javafx.com/fxml/1" fx:controller="com.game01.map.MapController">
    <children>
+      <!-- 起點 / 終點（MapController 讀取） -->
       <Rectangle fx:id="startPoint" arcHeight="5.0" arcWidth="5.0" fill="DODGERBLUE" height="50.0" layoutX="411.0" layoutY="1813.0" opacity="0.18" stroke="BLACK" strokeType="INSIDE" width="250.0" />
-      <Rectangle fx:id="endPoint" fill="yellow" height="50" layoutX="57.0" layoutY="1030" width="50" />
-      
+      <Rectangle fx:id="endPoint" fill="YELLOW" height="50" layoutX="57.0" layoutY="1030" width="50" />
+
+      <!-- 平台 -->
+      <!-- 隱形邊界：底部 / 上方 -->
+      <Rectangle fx:id="ground"   fill="TRANSPARENT" stroke="BLACK" strokeType="INSIDE" layoutX="0"   layoutY="1990" width="800" height="10" />
+      <Rectangle fx:id="ground13" fill="TRANSPARENT" stroke="BLACK" strokeType="INSIDE" layoutX="0"   layoutY="1080" width="800" height="10" />
+      <Rectangle fx:id="ground2"  fill="TRANSPARENT" stroke="BLACK" strokeType="INSIDE" layoutX="0"   layoutY="1850" width="200" height="10" />
+
+      <!-- 一般平台 -->
+      <Rectangle fx:id="ground3"  fill="GRAY"         stroke="BLACK" strokeType="INSIDE" layoutX="700" layoutY="1950" width="10"  height="10" />
+      <Rectangle fx:id="ground5"  fill="GRAY"         stroke="BLACK" strokeType="INSIDE" layoutX="0"   layoutY="1750" width="110" height="10" />
+      <Rectangle fx:id="ground6"  fill="GRAY"         stroke="BLACK" strokeType="INSIDE" layoutX="405" layoutY="1650" width="200" height="10" />
+      <Rectangle fx:id="ground8"  fill="GRAY"         stroke="BLACK" strokeType="INSIDE" layoutX="300" layoutY="1350" width="250" height="10" />
+      <Rectangle fx:id="ground9"  fill="GRAY"         stroke="BLACK" strokeType="INSIDE" layoutX="250" layoutY="1210" width="270" height="10" />
+
+      <!-- 彩色平台（原本 code 裡 setFill 另外指定） -->
+      <Rectangle fx:id="ground4"  fill="RED"          stroke="BLACK" strokeType="INSIDE" layoutX="405" layoutY="1750" width="250" height="10" />
+      <Rectangle fx:id="ground7"  fill="BLUE"         stroke="BLACK" strokeType="INSIDE" layoutX="520" layoutY="1510" width="180" height="10" />
+      <Rectangle fx:id="ground10" fill="CHOCOLATE"    stroke="BLACK" strokeType="INSIDE" layoutX="700" layoutY="1300" width="230" height="10" />
+      <Rectangle fx:id="ground11" fill="ANTIQUEWHITE" stroke="BLACK" strokeType="INSIDE" layoutX="0"   layoutY="1450" width="230" height="10" />
+      <Rectangle fx:id="ground14" fill="AQUA"         stroke="BLACK" strokeType="INSIDE" layoutX="50"  layoutY="1570" width="120" height="10" />
    </children>
    <rotationAxis>
       <Point3D />

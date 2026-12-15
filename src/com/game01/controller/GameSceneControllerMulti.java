@@ -108,7 +108,8 @@ public class GameSceneControllerMulti {
             AnchorPane loadedMap = loader.load();
             this.mapCtrl = loader.getController();
 
-            mapRoot.getChildren().addAll(loadedMap.getChildren());
+            // 方案 B：整個 loadedMap 當 mapRoot 的子節點，不做 reparent，mapPane 內容完整保留
+            mapRoot.getChildren().add(loadedMap);
 
             mapH = mapRoot.getPrefHeight();
             mapW = mapRoot.getPrefWidth();
@@ -129,70 +130,9 @@ public class GameSceneControllerMulti {
             mapRoot.getChildren().addAll(leftBoundary, rightBoundary);
             ////////////
 
-            platforms = mapCtrl.loadPlatforms();            
-            NormalPlatform ground = new NormalPlatform(0, mapH - 10, mapW, 10);
-            ground.setFill(Color.TRANSPARENT);
-            platforms.add(ground);
-            mapRoot.getChildren().add(ground);
-            // 6. 隱形地面
-            NormalPlatform ground2 = new NormalPlatform(0, mapH - 150, mapW/4, 10);
-            ground2.setFill(Color.TRANSPARENT);
-            platforms.add(ground2);
-            mapRoot.getChildren().add(ground2);
-            
-            NormalPlatform ground3 = new NormalPlatform(mapW-100, mapH -50,10, 10);
-            platforms.add(ground3);
-            mapRoot.getChildren().add(ground3);
-            
-            NormalPlatform ground4 = new NormalPlatform(5+mapW/2, mapH - 250,mapW/2-150, 10);
-            ground4.setFill(Color.RED);
-            platforms.add(ground4);
-            mapRoot.getChildren().add(ground4);
-            
-            NormalPlatform ground5 = new NormalPlatform(0, mapH - 250,110, 10);
-            platforms.add(ground5);
-            mapRoot.getChildren().add(ground5);
+            // 所有平台改由 map.fxml 描述、MapController.loadPlatforms() 載入
+            platforms = mapCtrl.loadPlatforms();
 
-            NormalPlatform ground6 = new NormalPlatform(5+mapW/2, mapH - 350, mapW/2-200, 10);
-            platforms.add(ground6);
-            mapRoot.getChildren().add(ground6);
-
-            NormalPlatform ground7 = new NormalPlatform(mapW/2+120, mapH - 490, mapW/2-220, 10);
-            platforms.add(ground7);
-            ground7.setFill(Color.BLUE);
-            mapRoot.getChildren().add(ground7);
-
-
-            NormalPlatform ground10 = new NormalPlatform(mapW/2+300, mapH - 700, mapW/2-170, 10);
-            platforms.add(ground10);
-            ground10.setFill(Color.CHOCOLATE);
-            mapRoot.getChildren().add(ground10);
-
-
-            NormalPlatform ground11 = new NormalPlatform(0, mapH - 550, mapW/2-170, 10);
-            platforms.add(ground11);
-            ground11.setFill(Color.ANTIQUEWHITE);
-            mapRoot.getChildren().add(ground11);
-
-            NormalPlatform ground14 = new NormalPlatform(50, mapH - 430, mapW/2-280, 10);
-            platforms.add(ground14);
-            ground14.setFill(Color.AQUA);
-            mapRoot.getChildren().add(ground14);
-
-            NormalPlatform ground8 = new NormalPlatform(mapW/2-100, mapH - 650, mapW/2-150, 10);
-            platforms.add(ground8);
-            mapRoot.getChildren().add(ground8);
-
-            NormalPlatform ground9 = new NormalPlatform(mapW/2-150, mapH - 790, mapW/2-130, 10);
-            platforms.add(ground9);
-            mapRoot.getChildren().add(ground9);
-            
-            NormalPlatform ground13 = new NormalPlatform(0, mapH -920, mapW, 10);
-            ground13.setFill(Color.TRANSPARENT);
-            platforms.add(ground13);
-            mapRoot.getChildren().add(ground13);
-            //////////////
-            ////////////
             // 把 startX, startY 存起來供 setupGame 用
             this.startX = mapCtrl.getStartX();
             this.startY = mapCtrl.getStartY();

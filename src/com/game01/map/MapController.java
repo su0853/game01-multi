@@ -25,7 +25,7 @@ public class MapController {
         for (Node node : mapPane.getChildren()) {
             if (node instanceof Rectangle rect) {
                 String id = rect.getId();
-                if (id == null || id.equals("startPoint")) continue;
+                if (id == null || id.equals("startPoint") || id.equals("endPoint")) continue;
 
                 double x = rect.getLayoutX(),
                        y = rect.getLayoutY(),
