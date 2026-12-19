@@ -33,8 +33,9 @@ Output: `target/game01-multi-0.1.0-SNAPSHOT.jar` (not self-contained; see the
 Project ships with [Jazzer](https://github.com/CodeIntelligenceTesting/jazzer)
 pre-wired through `jazzer-junit`. Example target is
 `test/com/game01/fuzz/ServerMessageFuzzTest.java`, which feeds message sequences
-to the real `TestServer.onMessage` after both players have picked roles. Seeds
-live in `test-resources/`. Plan and rationale:
+to the real `TestServer.onMessage` from two starting states: before role
+selection (`fullSessionMessages`) and after both players have picked roles
+(`gameStartedMessages`). Seeds live in `test-resources/`. Plan and rationale:
 [`test/com/game01/fuzz/FUZZ_PLAN.md`](test/com/game01/fuzz/FUZZ_PLAN.md).
 
 **Regression mode (default, replays saved inputs only):**
@@ -46,7 +47,7 @@ mvn test -Dtest=ServerMessageFuzzTest
 **Fuzzing mode (generates new inputs; duration from `@FuzzTest(maxDuration = ...)`, default 5m):**
 
 ```powershell
-$env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest"
+$env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest#fullSessionMessages"
 ```
 
 **How to add a new fuzz target:**

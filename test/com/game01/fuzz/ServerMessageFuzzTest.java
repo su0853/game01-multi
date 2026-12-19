@@ -15,12 +15,14 @@ import java.util.Map;
 /**
  * Server 端 harness：對真的 TestServer.onMessage 做 fuzz（規劃見 FUZZ_PLAN.md）。
  *
- * 起始狀態：雙方完成選角（每次重建 server，先送兩則選角訊息當前綴）。
+ * 兩個起始狀態，每次執行都重建 server：
+ *   fullSessionMessages：選角前（主要）。前綴為空，種子是完整一局的訊息。
+ *   gameStartedMessages：雙方完成選角（輔助）。先送兩則選角訊息當前綴。
  * 輸入：每一行是一則 WebSocket 訊息。
- * Oracle：O1（例外逃出 / hang，由 Jazzer 偵測）、O3（狀態集合大小上限）。
+ * Oracle：O1（例外逃出 / hang，由 Jazzer 偵測）、O3（狀態集合大小上限）、R1（START 至多一次）。
  *
  * Regression 模式：mvn test "-Dtest=ServerMessageFuzzTest"
- * Fuzzing 模式（PowerShell）：$env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest"
+ * Fuzzing 模式（PowerShell）：$env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest#fullSessionMessages"
  */
 class ServerMessageFuzzTest {
 
@@ -34,7 +36,16 @@ class ServerMessageFuzzTest {
     private static final PrintStream SILENT = new PrintStream(OutputStream.nullOutputStream());
 
     @FuzzTest
+    void fullSessionMessages(byte[] input) throws Exception {
+        run(new String[0], input);
+    }
+
+    @FuzzTest
     void gameStartedMessages(byte[] input) throws Exception {
+        run(ROLE_PREFIX, input);
+    }
+
+    private static void run(String[] prefix, byte[] input) throws Exception {
         String[] messages = new String(input, StandardCharsets.UTF_8).split("\n", MAX_MESSAGES + 1);
 
         CapturingServer server = new CapturingServer();
@@ -44,14 +55,15 @@ class ServerMessageFuzzTest {
         System.setOut(SILENT);
         System.setErr(SILENT);
         try {
-            for (String m : ROLE_PREFIX) server.onMessage(null, m);
-            if (!server.broadcasts.contains("START")) {
+            for (String m : prefix) server.onMessage(null, m);
+            if (prefix.length > 0 && server.startCount() != 1) {
                 throw new IllegalStateException("前綴沒有讓 server 進入遊戲階段，harness 設定有誤");
             }
 
             for (int i = 0; i < Math.min(messages.length, MAX_MESSAGES); i++) {
                 server.onMessage(null, messages[i]);
                 checkStateBounds(server, messages, i);
+                checkSingleStart(server, messages, i);
             }
         } finally {
             System.setOut(out);
@@ -66,6 +78,14 @@ class ServerMessageFuzzTest {
             throw new AssertionError(String.format(
                 "O3 違反：choices=%d, arrivedClients=%d（上限 %d），第 %d 則訊息：%s",
                 choices, arrived, MAX_PLAYERS, index, messages[index]));
+        }
+    }
+
+    private static void checkSingleStart(CapturingServer server, String[] messages, int index) {
+        int starts = server.startCount();
+        if (starts > 1) {
+            throw new AssertionError(String.format(
+                "R1 違反：START 已送出 %d 次，第 %d 則訊息：%s", starts, index, messages[index]));
         }
     }
 
@@ -86,6 +106,12 @@ class ServerMessageFuzzTest {
         @Override
         public void broadcast(String text) {
             broadcasts.add(text);
+        }
+
+        int startCount() {
+            int n = 0;
+            for (String b : broadcasts) if ("START".equals(b)) n++;
+            return n;
         }
     }
 }

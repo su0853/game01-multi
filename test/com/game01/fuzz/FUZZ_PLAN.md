@@ -2,9 +2,9 @@
 
 ## 研究問題
 
-> **在雙方完成選角後,對後續訊息序列進行變異,觀察接收端是否發生未處理錯誤,或違反已定義的遊戲狀態規則。**
+> **從指定的遊戲狀態開始(主要為選角前,輔助為雙方完成選角後),對後續訊息序列進行變異,觀察接收端是否發生未處理錯誤,或違反已定義的遊戲狀態規則。**
 
-方法上稱為:**以特定狀態為起點的訊息序列 fuzzing**。
+方法上稱為:**以特定狀態為起點的訊息序列 fuzzing**。兩個起始狀態的差別與選擇理由見第 4 節。
 
 目前進度:server 端 harness 已完成,fuzzing 模式跑過一次(見第 12 節)。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
 
@@ -78,16 +78,29 @@ Client A            Server            Client B
 
 時序圖用來**選**起點,狀態定義用來**重現**起點。決定接收端行為的是記憶體裡的資料,不是經過多久:玩家花 3 秒或 30 秒選角,只要最後的資料一樣,收到下一則訊息時的反應就一樣。Harness 不等待時間,而是送一段**正常前綴**把程式帶到指定狀態,每次執行都重建。
 
-### 第一個目標:雙方完成選角
+### Server 端的兩個起始狀態
 
-同一個時序點,server 與 client 的狀態不一樣,要分開定義:
+| | 選角前(主要) | 雙方完成選角(輔助) |
+|---|---|---|
+| Harness 方法 | `fullSessionMessages` | `gameStartedMessages` |
+| 起始狀態 | Server 剛建立:`choices`、`arrivedClients` 為空,尚未送出 `START` | `choices` 有兩筆、`arrivedClients` 為空、已送出 `START` |
+| 前綴 | 無 | 兩則合法選角訊息,並確認 `START` 恰好送出一次 |
+| 種子 | 正常一局的完整訊息:選角 → 遊戲中 → 到終點 | 遊戲中的訊息(座標、`SWAP_POS`、`REACH_END`) |
+| 用途 | 種子只包含正常流程,讓 fuzzer 自己把訊息搬到不該出現的位置,較不受「已知漏洞」影響 | 輸入直接從遊戲中開始,把執行次數集中在遊戲中的處理路徑 |
+
+為什麼「選角前」是主要的:F1 是先讀程式碼找到的(見第 12 節)。如果在「雙方完成選角」的種子裡另外補一則選角訊息,等於把答案放進種子,fuzzer 觸發 F1 只是重現。改用完整一局當種子時,選角訊息只出現在 `START` 之前;fuzzer 要觸發 F1,必須自己透過變異(例如 `CopyPart`)把選角訊息搬到 `START` 之後。
+
+代價:很多變異後的輸入在選角階段就壞掉、進不了遊戲階段,花在遊戲中路徑的執行次數會變少。所以保留「雙方完成選角」當輔助。
+
+### Client 端的起始狀態
+
+同一個時序點,server 與 client 的狀態不一樣。以「雙方完成選角」為例:
 
 | 接收端 | 起始狀態 | 如何建立 |
 |---|---|---|
-| Server | `choices` 有兩筆(兩位玩家的選角)、`arrivedClients` 為空、已送出 `START` | 送兩則合法選角訊息,並確認收集到 `START`(已實作) |
 | Client | 已收到 `START`、已切換到遊戲場景、角色已建立、遊戲畫面 listener 已註冊、因場景切換排入的 FX 工作已執行完 | 尚未設計;`START` 送出不代表 client 已完成初始化,需要等待並確認上述條件 |
 
-這個狀態下在接收訊息的程式:
+「雙方完成選角」狀態下在接收訊息的程式:
 
 | 接收端 | 位置 | 備註 |
 |---|---|---|
@@ -122,22 +135,24 @@ Client A            Server            Client B
 | 層級 | 標準 | 偵測方式 | 狀態 |
 |---|---|---|---|
 | O1 | 未處理錯誤:例外逃出處理流程(server 的 `catch (Exception)` 攔不到的,例如 `StackOverflowError`、`OutOfMemoryError`)、逾時 | Jazzer 回報 | server 已啟用 |
-| O2 | 違反明確定義的狀態/輸出規則(見下表) | harness 檢查處理後的狀態與輸出 | 規則待確認,尚未實作 |
+| O2 | 違反明確定義的狀態/輸出規則(見下表) | harness 檢查處理後的狀態與輸出 | R1 已確認並在 server 啟用;其餘待確認 |
 | O3 | 狀態集合大小有上限(`choices`、`arrivedClients` 不超過玩家數) | harness 每則訊息處理後檢查 | server 已啟用 |
 
 Server 的 `onMessage` 有 `catch (Exception)`,多數例外會被吃掉,所以只看 O1 很難發現問題;O2、O3 才能觀察到「沒有當掉但行為錯誤」的情況。
 
 ### O2 候選規則
 
-O2 不能用「訊息跟種子不同」判斷錯誤,因為變異後的訊息可能仍然合法(例如格式正確的 `ALL_REACHED`)。需要先確認遊戲應有的行為,寫成規則。以下是候選,**需要確認後才實作**:
+O2 不能用「訊息跟種子不同」判斷錯誤,因為變異後的訊息可能仍然合法(例如格式正確的 `ALL_REACHED`)。需要先確認遊戲應有的行為,寫成規則。除 R1 外都是候選,**需要確認後才實作**:
 
-| 編號 | 規則 | 接收端 |
-|---|---|---|
-| R1 | 起始狀態之後,server 不應再次送出 `START` | Server |
-| R2 | `ALL_REACHED` 只在起始狀態中的兩位玩家都送過 `REACH_END` 後才送出 | Server |
-| R3 | Server 轉發的訊息,格式應符合協定表(或明確定義哪些格式可以轉發) | Server |
-| R4 | 被判定為無效並拒絕的訊息,不得改變玩家位置或勝利狀態 | Client |
-| R5 | 只有格式正確的 `ALL_REACHED` 能切換到結束畫面 | Client |
+| 編號 | 規則 | 接收端 | 狀態 |
+|---|---|---|---|
+| R1 | 每次執行中,server 送出 `START` 至多一次 | Server | 已確認、已實作 |
+| R2 | `ALL_REACHED` 只在完成選角的兩位玩家都送過 `REACH_END` 後才送出 | Server | 候選 |
+| R3 | Server 轉發的訊息,格式應符合協定表(或明確定義哪些格式可以轉發) | Server | 候選 |
+| R4 | 被判定為無效並拒絕的訊息,不得改變玩家位置或勝利狀態 | Client | 候選 |
+| R5 | 只有格式正確的 `ALL_REACHED` 能切換到結束畫面 | Client | 候選 |
+
+R1 的實作:harness 收集 server 的每則 broadcast,每處理一則訊息就計算 `START` 出現的次數,超過一次即違反。用「次數」而不是「前綴之後」判斷,所以兩個起始狀態都適用。它能抓到 O3 抓不到的情況:已知玩家重送選角訊息時 `choices` 不會變大,但 server 仍會再送一次 `START`(已用暫時種子確認會觸發,確認後已刪除)。
 
 規則違反不一定代表要修 production:記錄錯誤、忽略訊息、依規定斷線,都可能是合理反應。規則要描述「不能發生什麼」,而不是規定唯一的處理方式。
 
@@ -198,16 +213,18 @@ H5 屬於身分驗證設計問題,fuzz 能觸發,但不一定是最適合的偵�
 
 PowerShell(必須在有 `pom.xml` 的專案根目錄執行):
 ```
-$env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest"
+$env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest#fullSessionMessages"
 ```
 
 | 部分 | 作用 |
 |---|---|
 | `$env:JAZZER_FUZZ = "1"` | 設定環境變數,切換成 fuzzing 模式。沒設定就是 regression 模式 |
 | `mvn test` | 用 Maven 編譯並執行測試;測試原始碼位置由 `pom.xml` 的 `testSourceDirectory`(`test/`)決定 |
-| `"-Dtest=ServerMessageFuzzTest"` | 只執行這個測試類別。用類別名稱指定,不是路徑;它本身不決定種子從哪裡來 |
+| `"-Dtest=ServerMessageFuzzTest#fullSessionMessages"` | 只執行這個類別的這個方法。用類別與方法名稱指定,不是路徑;它本身不決定種子從哪裡來 |
 
-種子的位置由 harness 的類別名稱與方法名稱決定(`ServerMessageFuzzTestInputs/gameStartedMessages/`),兩種模式都會讀取。
+類別裡有兩個 `@FuzzTest` 方法,fuzzing 模式建議一次只用 `#方法名` 指定一個,每次執行的紀錄才對得上是哪個 harness。Regression 模式可以只寫類別名稱,兩個方法都會跑。
+
+種子的位置由 harness 的類別名稱與方法名稱決定(`ServerMessageFuzzTestInputs/<方法名>/`),兩種模式都會讀取。
 
 這個環境變數會留在同一個 PowerShell 視窗裡;之後要回到 regression 模式,先執行 `Remove-Item Env:JAZZER_FUZZ`。
 
@@ -233,10 +250,10 @@ $env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest"
 |---|---|
 | 對象 | 真的 `TestServer.onMessage`;不呼叫 `start()`,不綁 port |
 | 輸入 | `byte[]` 以 UTF-8 解碼,每一行一則訊息,最多 64 則 |
-| 起始狀態 | 兩則選角訊息(`FAST`、`HIGH_JUMP`),並確認 server 有發出 `START`;每次執行重建新的 server |
+| 起始狀態 | 兩個方法,見第 4 節;每次執行重建新的 server |
 | 輸出觀察 | 子類別覆寫 `broadcast(String)`,收集到 list |
-| Oracle | O1(由 Jazzer 偵測);O3:每則訊息處理後檢查 `choices`、`arrivedClients` 不超過 2 |
-| 未做 | O2;`broadcast` 收集到的內容目前只用來確認起始狀態,還沒有拿來檢查 |
+| Oracle | O1(由 Jazzer 偵測);O3:每則訊息處理後檢查 `choices`、`arrivedClients` 不超過 2;R1:`START` 至多一次 |
+| 未做 | R2–R5 |
 | 雜訊抑制 | 執行時把 `System.out`/`System.err` 導向空輸出,避免 `TestServer` 每則壞訊息都印 log 拖慢速度;結束後還原 |
 
 用 `byte[]` 而不是 `String` 當參數:Jazzer 對 `byte[]` 參數使用 libFuzzer 的 mutator,種子檔的原始 bytes 就是輸入,所以種子可以直接寫成可讀的文字檔。
@@ -288,13 +305,15 @@ Harness、起始狀態、oracle/規則或種子任一項改變,數字就不能�
 
 1. ~~Server 端 harness:真的 `TestServer` + 覆寫 `broadcast` + 起始狀態 + O1/O3~~(已完成,regression 模式通過;種子為手寫)
 2. ~~用 `ServerMessageFuzzTest` 跑 fuzzing 模式,熟悉流程與輸出,並依第 10 節記錄結果~~(Run 1,見第 12 節)
-3. 處理 F1:決定修 server 或先記錄為已知問題,再補上含其他階段訊息的種子
-4. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
-5. 確認 O2 候選規則,先在 server 端實作 R1–R3
-6. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
-7. 設計 client 起始狀態的建立方式,安排 JavaFX/listener 整合測試驗證 H2、H3
-8. 建立「經 server 的完整路徑」測試
-9. 依結果決定是否擴展到其他起始狀態
+3. ~~加入「選角前」起始狀態(`fullSessionMessages`)與 R1~~(已完成,regression 模式通過)
+4. 用 `fullSessionMessages` 跑 fuzzing 模式(Run 2),看 fuzzer 能否在種子不含答案的情況下觸發 F1
+5. 依 Run 2 結果處理 F1:修 server,或先記錄為已知問題
+6. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
+7. 確認其餘 O2 候選規則,在 server 端實作 R2、R3
+8. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
+9. 設計 client 起始狀態的建立方式,安排 JavaFX/listener 整合測試驗證 H2、H3
+10. 建立「經 server 的完整路徑」測試
+11. 依結果決定是否擴展到其他起始狀態(例如一方已到達終點)
 
 ## 12. 執行紀錄
 
@@ -371,11 +390,21 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 
 第 2 點接上 H3:client 殘留的選角畫面 listener 收到 `START` 後,可能再切一次場景。H3 仍需 client 端整合測試才能確認。
 
+**F1 的發現來源**:F1 是讀程式碼推測、再用手寫輸入確認的,**不是 fuzzer 找到的**。之後 fuzzer 若觸發 F1,要依種子是否已包含答案來判斷那是「重現」還是「自行發現」。
+
 #### 學到的事
 
 - **「fuzzer 沒找到問題」不代表沒有問題**。這次是因為輸入空間裡缺少選角訊息,fuzzer 沒有探索到那條路徑
-- **其他階段的訊息,在後面的狀態下仍然是有意義的輸入**。選角訊息在時序圖上屬於起始狀態之前,但 server 在遊戲中仍然會處理它。以狀態為起點做 fuzz 時,種子應該包含**所有訊息類型**(包括前面階段的),而不只是「這個階段應該出現的訊息」
+- **其他階段的訊息,在後面的狀態下仍然是有意義的輸入**。選角訊息在時序圖上屬於起始狀態之前,但 server 在遊戲中仍然會處理它
+- **補種子的方式會影響結果的意義**。在知道 F1 之後才往「雙方完成選角」的種子補選角訊息,等於把答案放進種子。所以改為新增「選角前」起始狀態,種子只放正常一局的流程(見第 4 節)
 - 檢查 corpus 與 dictionary 可以看出 fuzzer 實際探索了什麼,是判斷結果可信度的重要步驟
+
+#### Run 1 之後的調整
+
+- 新增 `fullSessionMessages`(選角前起始狀態,種子為完整一局,選角訊息只在 `START` 之前)
+- 實作 R1(`START` 至多一次),兩個方法都啟用
+- `gameStartedMessages` 的種子維持原樣,不補選角訊息
+- 因為 harness、起始狀態、oracle 都改了,Run 2 的數字不能直接跟 Run 1 比較
 
 #### 其他
 
