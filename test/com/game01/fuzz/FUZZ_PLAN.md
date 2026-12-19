@@ -6,7 +6,7 @@
 
 方法上稱為:**以特定狀態為起點的訊息序列 fuzzing**。兩個起始狀態的差別與選擇理由見第 4 節。
 
-目前進度:server 端 harness 已完成,fuzzing 模式跑過一次(見第 12 節)。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
+目前進度:server 端兩個 harness 已完成,fuzzing 模式跑過兩次(見第 12 節)。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
 
 ## 名詞
 
@@ -235,7 +235,8 @@ $env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest#fullSessionMessag
 
 ### 檔案位置
 
-- 種子與失敗輸入:`test-resources/<package>/<類別名>Inputs/<方法名>/`(`pom.xml` 已把 `test-resources/` 設為 test resources 目錄),regression 模式會重跑這裡的每個檔案。Jazzer 找到失敗輸入時實際寫到哪裡,以第一次 fuzzing 模式的輸出為準
+- 種子:`test-resources/<package>/<類別名>Inputs/<方法名>/`(`pom.xml` 已把 `test-resources/` 設為 test resources 目錄),regression 模式會重跑這裡的每個檔案
+- 失敗輸入:fuzzing 模式找到問題時,存在**專案根目錄**的 `crash-<hash>`(Run 2 確認)。不會自動加入 regression;要保留成 regression 時,手動搬進上面的種子目錄
 - Fuzz 過程產生的 corpus:專案根目錄的 `.cifuzz-corpus/`(不提交到 git)
 - `.gitattributes` 把 `test-resources/` 標成不做換行轉換,確保種子的 bytes 在各平台一致
 
@@ -306,7 +307,7 @@ Harness、起始狀態、oracle/規則或種子任一項改變,數字就不能�
 1. ~~Server 端 harness:真的 `TestServer` + 覆寫 `broadcast` + 起始狀態 + O1/O3~~(已完成,regression 模式通過;種子為手寫)
 2. ~~用 `ServerMessageFuzzTest` 跑 fuzzing 模式,熟悉流程與輸出,並依第 10 節記錄結果~~(Run 1,見第 12 節)
 3. ~~加入「選角前」起始狀態(`fullSessionMessages`)與 R1~~(已完成,regression 模式通過)
-4. 用 `fullSessionMessages` 跑 fuzzing 模式(Run 2),看 fuzzer 能否在種子不含答案的情況下觸發 F1
+4. ~~用 `fullSessionMessages` 跑 fuzzing 模式(Run 2),看 fuzzer 能否在種子不含答案的情況下觸發 F1~~(約 2 秒觸發,見第 12 節)
 5. 依 Run 2 結果處理 F1:修 server,或先記錄為已知問題
 6. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
 7. 確認其餘 O2 候選規則,在 server 端實作 R2、R3
@@ -405,6 +406,65 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 - 實作 R1(`START` 至多一次),兩個方法都啟用
 - `gameStartedMessages` 的種子維持原樣,不補選角訊息
 - 因為 harness、起始狀態、oracle 都改了,Run 2 的數字不能直接跟 Run 1 比較
+
+### Run 2(2026-12-19)
+
+| 項目 | 值 |
+|---|---|
+| Commit | `910bd50` |
+| Harness | Server 端 `ServerMessageFuzzTest#fullSessionMessages` |
+| 起始狀態 | 選角前(server 剛建立,無前綴) |
+| 啟用的 oracle | O1、O3、R1 |
+| 種子 | 3 個,依 client 程式碼手寫的正常一局流程;選角訊息只出現在 `START` 之前 |
+| 執行時間 | 測試約 2.6 秒(Maven 總計約 4.5 秒)後找到問題並停止 |
+| `cov` / `ft` / `corp` / `exec/s` | 未記錄(找到問題後立即停止,輸出未保留) |
+| Fuzzer 回報的問題 | O3 違反:`choices=3`,發生在第 2 則訊息 |
+
+`Tests run: 5` 的組成:3 個種子 + 1 個空輸入 + 1 次 fuzzing 執行;失敗的是第 5 次(fuzzing 執行)。
+
+#### 失敗輸入
+
+存在專案根目錄的 `crash-82e23cdba1ff09531da9e57f0cfa8df750e10b91`(241 bytes,未提交到 git)。內容共 3 行:
+
+```
+{"sender":"11111111-1111-1111-1111-111111111111","role":"FAST"}
+{"sender":"22222222-2222-2222-2222-22222221-1111-1111-1111-111111111111","role":"FAST"}
+{"sender":"22222222-2222-2222-2222-222222222222","role":"HIGH_22222","role":"HIGH_JUMP"}
+```
+
+#### Server 處理過程
+
+| 行 | 發生什麼 | `choices` | `START` 累計 |
+|---|---|---|---|
+| 0 | 玩家 A 正常選角 | 1 | 0 |
+| 1 | **sender 被變異**:B 的 UUID 後半段被換成 A 的片段,成為不存在的玩家;server 照樣接受 | 2 | 1 |
+| 2 | 真正的 B(`2222...2222`)送來選角,兩個位置已被占用,B 成為第三個玩家 | **3 → O3 違反** | 2 |
+
+第 2 行同時違反 R1(`START` 送出第 2 次);harness 先檢查 O3,所以只回報 O3。
+
+#### 判斷:F1 由 fuzzer 自行觸發
+
+- **種子不含答案**:3 個種子的選角訊息都在 `START` 之前,沒有任何種子在 `START` 之後放選角訊息
+- **Oracle 早於發現**:O3 在 Run 1 之前就已定義,不是知道 F1 之後才加的
+- **觸發路徑不是預先設想的**:原本設想的 F1 是「遊戲開始後,新的 sender 送選角訊息」。Fuzzer 找到的是「一則 sender 損壞的選角訊息先占走玩家位置並觸發 `START`,真正的玩家之後被當成第三人」
+
+限制:F1 是已知問題,這次是驗證 harness 能否在不給答案的情況下觸發它,而不是發現未知問題。
+
+#### 這次多看到的問題
+
+- **損壞的 sender 能占走玩家位置**:server 不檢查 sender 是否對應實際連線(H5 的身分驗證問題),所以一則 sender 損壞的訊息就能讓遊戲以不存在的玩家開局。這不需要惡意 client,一則異常訊息就足夠,最接近第 1 節「訊息被干擾」的情境
+- **重複欄位不被拒絕**:第 2 行有兩個 `"role"` 欄位,Gson 沒有拋例外,server 照常處理。跟這次的失敗無關,但表示 server 不會拒絕格式異常的 JSON
+
+#### 學到的事
+
+- **很快找到代表這個 bug 很淺**。Run 1 沒找到,原因是輸入空間裡完全沒有選角訊息,而不是這個 bug 難以觸發。這說明種子涵蓋哪些訊息類型,影響比執行時間大
+- **Fuzzer 找到的路徑可能比人預想的更貼近真實情況**。人預想的是刻意攻擊(新的 sender),fuzzer 找到的是資料損壞(sender 被改壞)
+- **同一則輸入可能違反多個 oracle**,harness 只會回報第一個被檢查到的。分析時要手動確認其他 oracle 是否也被違反
+
+#### 待處理
+
+- `crash-*` 檔案目前留在本機;若搬進種子目錄當 regression,`mvn test` 會持續失敗,直到 server 修正
+- 執行順序第 5 步:修 server,或先記錄為已知問題
 
 #### 其他
 
