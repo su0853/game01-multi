@@ -6,7 +6,18 @@
 
 方法上稱為:**以特定狀態為起點的訊息序列 fuzzing**。
 
-目前進度:只完成 server 端 harness,並只在 regression 模式下驗證過能執行,尚未跑過 fuzzing 模式。文中所有疑似問題都是待驗證的假設。
+目前進度:server 端 harness 已完成,fuzzing 模式跑過一次(見第 12 節)。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
+
+## 名詞
+
+| 名詞 | 在本專案的意思 |
+|---|---|
+| Harness | 測試程式本身:建立起始狀態、把 fuzzer 產生的輸入交給被測程式、執行 oracle 檢查。本專案是 `ServerMessageFuzzTest.java` |
+| 種子(seed) | 人提供的起始輸入,fuzzer 從這些輸入開始變異。放在 `test-resources/.../gameStartedMessages/` |
+| Corpus | Fuzzer 執行中保留下來的輸入集合(種子 + 覆蓋到新路徑的變異結果)。產生的部分放在 `.cifuzz-corpus/` |
+| Dictionary | Fuzzer 從程式碼的比較運算中學到的字串或數值,之後會插入輸入中使用 |
+| Oracle | 判斷「這次執行有沒有出問題」的條件。O1、O2、O3 是三種**各自獨立**的檢查,不是依序通過的關卡 |
+| 前綴 | Harness 在 fuzz 輸入之前先送出的固定訊息,用來建立起始狀態;前綴不屬於 fuzz 輸入,fuzzer 不會變異它 |
 
 ## 1. 出發點:被干擾的訊息
 
@@ -110,7 +121,7 @@ Client A            Server            Client B
 
 | 層級 | 標準 | 偵測方式 | 狀態 |
 |---|---|---|---|
-| O1 | 未處理錯誤:例外逃出處理流程、逾時 | Jazzer 回報 | server 已啟用 |
+| O1 | 未處理錯誤:例外逃出處理流程(server 的 `catch (Exception)` 攔不到的,例如 `StackOverflowError`、`OutOfMemoryError`)、逾時 | Jazzer 回報 | server 已啟用 |
 | O2 | 違反明確定義的狀態/輸出規則(見下表) | harness 檢查處理後的狀態與輸出 | 規則待確認,尚未實作 |
 | O3 | 狀態集合大小有上限(`choices`、`arrivedClients` 不超過玩家數) | harness 每則訊息處理後檢查 | server 已啟用 |
 
@@ -183,12 +194,20 @@ H5 屬於身分驗證設計問題,fuzz 能觸發,但不一定是最適合的偵�
 | 模式 | 觸發方式 | 行為 |
 |---|---|---|
 | Regression(預設) | `mvn test` | 只重跑已儲存的種子與失敗輸入,不產生新輸入 |
-| Fuzzing | 設定環境變數 `JAZZER_FUZZ=1` 再執行 | 持續產生新輸入,直到時間到或找到問題 |
+| Fuzzing | 設定環境變數 `JAZZER_FUZZ=1` 再執行 | 以種子與 `.cifuzz-corpus/` 為起點,持續產生新輸入,直到時間到或找到問題 |
 
-PowerShell:
+PowerShell(必須在有 `pom.xml` 的專案根目錄執行):
 ```
 $env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest"
 ```
+
+| 部分 | 作用 |
+|---|---|
+| `$env:JAZZER_FUZZ = "1"` | 設定環境變數,切換成 fuzzing 模式。沒設定就是 regression 模式 |
+| `mvn test` | 用 Maven 編譯並執行測試;測試原始碼位置由 `pom.xml` 的 `testSourceDirectory`(`test/`)決定 |
+| `"-Dtest=ServerMessageFuzzTest"` | 只執行這個測試類別。用類別名稱指定,不是路徑;它本身不決定種子從哪裡來 |
+
+種子的位置由 harness 的類別名稱與方法名稱決定(`ServerMessageFuzzTestInputs/gameStartedMessages/`),兩種模式都會讀取。
 
 這個環境變數會留在同一個 PowerShell 視窗裡;之後要回到 regression 模式,先執行 `Remove-Item Env:JAZZER_FUZZ`。
 
@@ -268,10 +287,97 @@ Harness、起始狀態、oracle/規則或種子任一項改變,數字就不能�
 ## 11. 執行順序
 
 1. ~~Server 端 harness:真的 `TestServer` + 覆寫 `broadcast` + 起始狀態 + O1/O3~~(已完成,regression 模式通過;種子為手寫)
-2. 用 `ServerMessageFuzzTest` 跑 fuzzing 模式,熟悉流程與輸出,並依第 10 節記錄結果
-3. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
-4. 確認 O2 候選規則,先在 server 端實作 R1–R3
-5. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
-6. 設計 client 起始狀態的建立方式,安排 JavaFX/listener 整合測試驗證 H2、H3
-7. 建立「經 server 的完整路徑」測試
-8. 依結果決定是否擴展到其他起始狀態
+2. ~~用 `ServerMessageFuzzTest` 跑 fuzzing 模式,熟悉流程與輸出,並依第 10 節記錄結果~~(Run 1,見第 12 節)
+3. 處理 F1:決定修 server 或先記錄為已知問題,再補上含其他階段訊息的種子
+4. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
+5. 確認 O2 候選規則,先在 server 端實作 R1–R3
+6. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
+7. 設計 client 起始狀態的建立方式,安排 JavaFX/listener 整合測試驗證 H2、H3
+8. 建立「經 server 的完整路徑」測試
+9. 依結果決定是否擴展到其他起始狀態
+
+## 12. 執行紀錄
+
+### Run 1(2026-12-19)
+
+| 項目 | 值 |
+|---|---|
+| Commit | `4dc8a60` |
+| Harness | Server 端 `ServerMessageFuzzTest` |
+| 起始狀態 | 雙方完成選角 |
+| 啟用的 oracle | O1、O3 |
+| 種子 | 4 個,依 client 程式碼手寫,全部是遊戲中的訊息(座標、`SWAP_POS`、`REACH_END`) |
+| 執行時間 | 301 秒(預設 `5m`) |
+| 執行次數 | 564,819 次,約 1,960 exec/s |
+| 結束時 | `cov: 60  ft: 259  corp: 74/23Kb  rss: 1918Mb` |
+| Fuzzer 回報的問題 | 無 |
+| 事後人工確認的問題 | F1(見下) |
+
+#### 觀察 1:覆蓋率提早停止增長
+
+輸出後段 `cov` 一直是 60,大多是 `REDUCE`(找到更短但覆蓋相同的輸入)。表示後段幾乎沒有探索到新的程式路徑。
+
+#### 觀察 2:corpus 與 dictionary 裡沒有選角訊息
+
+執行結束後檢查 `.cifuzz-corpus/` 的 132 個輸入:
+
+| 內容 | 檔案數 |
+|---|---|
+| 含 `REACH_END` | 40 |
+| 含 `SWAP_POS` | 27 |
+| 含 `"role"` | 0 |
+
+Jazzer 結束時印出的 recommended dictionary 中:
+
+- 有 `SWAP_POS`、`REACH_END`,以及大量變形片段(`REACS`、`RUAC7_END`、`SWOS`、`WAP_POS`…)。這些字串出現在 `TestServer` 的 `"SWAP_POS".equals(...)`、`"REACH_END".equals(...)` 比較中,Jazzer 透過攔截字串比較學到它們
+- `\000\000`、`\377\377\377\377` 這類項目來自數值比較(例如長度或常數),跟訊息語意無關
+- **沒有 `role`、`sender`、`x`、`y`**。這些是 `obj.has("...")` 的欄位名稱
+
+推測原因(未驗證):`has()` 是 Gson 內部的 map 查詢,可能先比對 hash,不一定會進入 Jazzer 能攔截的字串比較,所以 fuzzer 沒有得到「`role` 這個字很重要」的提示。種子裡也沒有 `role`;前綴中的選角訊息不屬於 fuzz 輸入,fuzzer 看不到。
+
+#### F1(已確認):遊戲開始後,server 仍接受新 sender 的選角訊息
+
+**觸發方式**:把下面這一行暫時放成種子,用 regression 模式執行(確認後已刪除):
+
+```
+{"sender":"33333333-3333-3333-3333-333333333333","role":"FAST"}
+```
+
+結果:
+
+```
+O3 違反：choices=3, arrivedClients=0（上限 2），第 0 則訊息：{"sender":"3333...","role":"FAST"}
+```
+
+**程式路徑**(`TestServer.java` 約 35–43 行):
+
+```java
+if (obj.has("role")) {                       // 只要有 role 欄位就當作選角訊息
+    String sender = obj.get("sender").getAsString();
+    String role = obj.get("role").getAsString();
+    choices.put(sender, role);               // 沒有檢查遊戲是否已開始、sender 是否是已知玩家
+    broadcast(message);
+    if (choices.size() >= maxPlayers) {      // 前綴之後已經是 2,永遠成立
+        broadcast("START");
+    }
+}
+```
+
+Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴中的兩位玩家。所以起始狀態之後收到選角訊息時:
+
+1. 新的 sender 會加入 `choices`,map 變大 → **違反 O3**。惡意 client 換 sender 持續送,map 會持續增長
+2. `choices.size() >= 2` 已成立,每則選角訊息都會讓 server **再廣播一次 `START`** → 違反候選規則 R1(尚未實作成檢查,是讀程式碼推得)
+3. 同一個已知 sender 重送選角訊息,不會讓 map 變大(O3 不會觸發),但仍然會再廣播 `START`,並覆蓋該玩家的角色
+
+第 2 點接上 H3:client 殘留的選角畫面 listener 收到 `START` 後,可能再切一次場景。H3 仍需 client 端整合測試才能確認。
+
+#### 學到的事
+
+- **「fuzzer 沒找到問題」不代表沒有問題**。這次是因為輸入空間裡缺少選角訊息,fuzzer 沒有探索到那條路徑
+- **其他階段的訊息,在後面的狀態下仍然是有意義的輸入**。選角訊息在時序圖上屬於起始狀態之前,但 server 在遊戲中仍然會處理它。以狀態為起點做 fuzz 時,種子應該包含**所有訊息類型**(包括前面階段的),而不只是「這個階段應該出現的訊息」
+- 檢查 corpus 與 dictionary 可以看出 fuzzer 實際探索了什麼,是判斷結果可信度的重要步驟
+
+#### 其他
+
+- `rss: 1918Mb` 接近 libFuzzer 預設記憶體上限 2048MB。JVM 本身佔用較多記憶體,目前不視為問題;之後跑更久若出現 `rss limit exhausted`,先懷疑這個上限,不一定是程式 bug
+- 輸出欄位補充:`L:` 是這筆輸入的長度;`MS:` 是使用的變異方式(例如 `EraseBytes` 刪除、`CopyPart` 複製片段、`CMP` 依比較結果替換);`DE:` 是使用的 dictionary 項目
