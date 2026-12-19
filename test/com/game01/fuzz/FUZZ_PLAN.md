@@ -308,7 +308,7 @@ Harness、起始狀態、oracle/規則或種子任一項改變,數字就不能�
 2. ~~用 `ServerMessageFuzzTest` 跑 fuzzing 模式,熟悉流程與輸出,並依第 10 節記錄結果~~(Run 1,見第 12 節)
 3. ~~加入「選角前」起始狀態(`fullSessionMessages`)與 R1~~(已完成,regression 模式通過)
 4. ~~用 `fullSessionMessages` 跑 fuzzing 模式(Run 2),看 fuzzer 能否在種子不含答案的情況下觸發 F1~~(約 2 秒觸發,見第 12 節)
-5. 依 Run 2 結果處理 F1:修 server,或先記錄為已知問題
+5. ~~依 Run 2 結果處理 F1:修 server,或先記錄為已知問題~~(決定:記錄為已知問題,不修 server;見第 13 節)
 6. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
 7. 確認其餘 O2 候選規則,在 server 端實作 R2、R3
 8. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
@@ -461,10 +461,24 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 - **Fuzzer 找到的路徑可能比人預想的更貼近真實情況**。人預想的是刻意攻擊(新的 sender),fuzzer 找到的是資料損壞(sender 被改壞)
 - **同一則輸入可能違反多個 oracle**,harness 只會回報第一個被檢查到的。分析時要手動確認其他 oracle 是否也被違反
 
-#### 待處理
+#### 後續
 
-- `crash-*` 檔案目前留在本機;若搬進種子目錄當 regression,`mvn test` 會持續失敗,直到 server 修正
-- 執行順序第 5 步:修 server,或先記錄為已知問題
+F1 記錄為已知問題,不修 server(見第 13 節)。
+
+## 13. 已知問題
+
+| 編號 | 內容 | 發現方式 | 狀態 | 對應 |
+|---|---|---|---|---|
+| F1 | `TestServer` 在任何時候都接受任何 sender 的選角訊息:sender 損壞或未知的選角訊息能占走玩家位置並觸發 `START`;`START` 之後的選角訊息會讓 `choices` 超過 `maxPlayers`,並再次廣播 `START` | Run 1 前人工推測並以手寫輸入確認;Run 2 由 fuzzer 自行觸發 | 已知,**不修正** | O3、R1、H5 |
+
+README 的 Known issues 也有列出。
+
+### 不修正對 fuzz 的影響
+
+- **失敗輸入不加入 regression**:`crash-82e23cd...` 留在本機,不搬進種子目錄,否則 `mvn test` 會一直失敗。完整內容已記錄在第 12 節 Run 2,可以手動重現
+- **`fullSessionMessages` 會很快再次觸發 F1**:Run 2 約 2 秒就觸發。Fuzzer 找到第一個問題就停止,所以在 F1 存在的情況下,這個 harness 幾乎沒有時間探索其他路徑
+- **`gameStartedMessages` 不受影響**:它的種子不含選角訊息;Run 1 跑滿 5 分鐘也沒有觸發。但它也因此測不到選角相關路徑
+- **之後若要繼續用 `fullSessionMessages` 探索其他問題**,需要讓 harness 略過 F1,例如在 harness 中忽略「`START` 之後的選角訊息」或「未知 sender 的選角訊息」。這等於在輸入或 oracle 上加限制,做之前要先決定限制的範圍,並在執行紀錄中註明
 
 #### 其他
 

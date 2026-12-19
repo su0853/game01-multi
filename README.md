@@ -114,6 +114,11 @@ If you want a native installer, use `jpackage` or the `javafx-maven-plugin`
 - Single-player `GameSceneController` and the standalone `StartController` /
   `RankingController` are leftover from the original single-player project
   and not wired into the multiplayer flow.
+- **F1 (found by fuzzing, not fixed):** `TestServer` accepts role messages
+  from any sender at any time. A role message with a corrupted or unknown
+  sender can take a player slot and trigger `START`; role messages after
+  `START` grow `choices` past `maxPlayers` and re-broadcast `START`. Details
+  in [`FUZZ_PLAN.md`](test/com/game01/fuzz/FUZZ_PLAN.md) section 12.
 
 ## Recent fixes
 
