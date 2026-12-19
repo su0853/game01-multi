@@ -1,33 +1,41 @@
 # Fuzz Testing 規劃
 
-本文件記錄對多人連線訊息處理做 fuzz testing 的規劃。目前只完成 server 端 harness,並只在 regression 模式下驗證過能執行,尚未跑過 fuzzing 模式;文中所有疑似問題都是待驗證的假設。
+## 研究問題
+
+> **在雙方完成選角後,對後續訊息序列進行變異,觀察接收端是否發生未處理錯誤,或違反已定義的遊戲狀態規則。**
+
+方法上稱為:**以特定狀態為起點的訊息序列 fuzzing**。
+
+目前進度:只完成 server 端 harness,並只在 regression 模式下驗證過能執行,尚未跑過 fuzzing 模式。文中所有疑似問題都是待驗證的假設。
 
 ## 1. 出發點:被干擾的訊息
 
 參考 Barton Miller 1988 年的實驗起源(https://pages.cs.wisc.edu/~bart/fuzz/Foreword1.html):雷雨夜透過撥接線路下指令,線路雜訊把輸入弄亂,導致 Unix 工具當掉。之後的實驗把隨機輸入餵給程式,**只看程式會不會 crash 或 hang**,不管功能是否正確。
 
-這是 fuzz 跟一般測試的主要區別:
+這個故事提供的是思考方式:**正常輸入被破壞後,接收的程式會不會出事?**
+
+跟一般測試的差別:
 
 | | 一般測試 | 本規劃的 fuzz |
 |---|---|---|
-| 輸入 | 依規則設計的案例 | 正常訊息被干擾後的結果 |
-| 判斷標準 | 「依規則應該得到 X」(需要 spec) | 不能當掉、不能卡住、不能因壞訊息改變狀態(不需要逐條 spec) |
+| 輸入 | 依規則設計的固定案例 | 正常訊息序列經變異後的結果,數量大且事先不知道內容 |
+| 判斷標準 | 每個案例有精確的預期結果 | 不需要每筆輸入的精確答案,但需要清楚的判斷條件:未處理錯誤、逾時,以及明確定義的狀態/輸出規則 |
 
-本規劃的問題是:**多人遊戲的訊息在傳遞過程中被干擾後,收到的一方會不會出事?**
+## 2. 威脅模型:應用層異常訊息
 
-## 2. 威脅模型
+WebSocket 跑在 TCP 上,TCP 提供錯誤偵測與重傳(RFC 9293),傳輸層的位元錯誤一般不會以錯誤資料的形式交給應用程式。所以本實驗定位為**應用層異常訊息**:格式、內容、類型、數量或順序不符合預期的訊息。
 
-WebSocket 跑在 TCP 上,TCP 有 checksum,真正的線路雜訊基本上到不了應用程式。所以「雜訊」在這裡代表以下三種來源:
+可能的來源:
 
-| 來源 | 能影響的方向 | 說明 |
-|---|---|---|
-| 有 bug 的 client | Client → Server | 送出格式錯誤的訊息 |
-| 惡意 client | Client → Server | 刻意構造訊息;server 會把座標訊息原封不動轉發給對手 |
-| MITM(連線沒加 TLS) | 雙向 | 唯一能直接竄改 server 發出的 `START`、`ALL_REACHED` |
+| 來源 | 定位 | 能影響的方向 | 條件 |
+|---|---|---|---|
+| 有 bug 的 client | 主要來源 | Client → Server(server 轉發後也會到另一個 client) | 無 |
+| 惡意 client | 主要來源 | 同上 | 能連上 server;目前 server 沒有身分驗證 |
+| 未使用 TLS 時的 MITM | 次要來源 | 雙向 | 攻擊者需具備攔截並修改通訊的能力(例如在同一網段) |
 
-因為 server 會轉發座標訊息,惡意 client 實際上能把大部分內容送到對手那邊,MITM 額外多出的能力有限。
+Server 會原封不動轉發座標訊息,所以 client 送出的異常內容可能抵達另一個 client。MITM 能做到哪些 client 做不到的事(例如直接修改 server 發出的訊息),要看實際網路環境與攻擊者能力,這裡不下結論。
 
-雜訊模型是用來**產生輸入**的思考方式;不代表真實環境會發生線路雜訊。
+「雜訊」是產生輸入的思考方式,不代表真實環境會發生線路雜訊。
 
 ## 3. 協定與時序
 
@@ -35,15 +43,15 @@ WebSocket 跑在 TCP 上,TCP 有 checksum,真正的線路雜訊基本上到不�
 
 ```
 Client A            Server            Client B
-   |--- {sender,role} -->|                  |     階段 1:選角
+   |--- {sender,role} -->|                  |     選角
    |                     |<-- {sender,role}-|
    |<------- START ------|------ START ---->|
-   |============ fuzz 起點(第一個目標) ======|
-   |--- {sender,x,y} --->|--- {sender,x,y}->|     階段 2:遊戲中
+   |========== 起始狀態(第一個目標) =========|
+   |--- {sender,x,y} --->|--- {sender,x,y}->|     遊戲中
    |--- SWAP_POS ------->|--- SWAP_POS ---->|
    |--- REACH_END ------>|                  |
    |                     |<--- REACH_END ---|
-   |<-- ALL_REACHED -----|-- ALL_REACHED -->|     階段 3:結束
+   |<-- ALL_REACHED -----|-- ALL_REACHED -->|     結束
 ```
 
 | 訊息 | 方向 | Server 處理 | Client 處理 |
@@ -55,37 +63,41 @@ Client A            Server            Client B
 | `{type:REACH_END, sender}` | C→S | 記錄到達;人數到 `maxPlayers` 發 `ALL_REACHED` 並清空 | — |
 | `{type:ALL_REACHED}` | S→C | — | 字串 `contains` 比對,切到結束畫面 |
 
-## 4. 切分方式:先選時間點,再看誰在聽
+## 4. 起點:用狀態定義,而不是時間
 
-不按訊息類型切分。原因:
+時序圖用來**選**起點,狀態定義用來**重現**起點。決定接收端行為的是記憶體裡的資料,不是經過多久:玩家花 3 秒或 30 秒選角,只要最後的資料一樣,收到下一則訊息時的反應就一樣。Harness 不等待時間,而是送一段**正常前綴**把程式帶到指定狀態,每次執行都重建。
 
-- 真實的攻擊或 bug 是「在某個狀態下收到壞訊息」
-- 被干擾的訊息會**跨類型**(座標訊息被改壞後可能看起來像 `REACH_END`);按類型切分會把這種情況排除掉
-- 有些問題只跟狀態有關(見第 7 節 H3)
+### 第一個目標:雙方完成選角
 
-做法:
+同一個時序點,server 與 client 的狀態不一樣,要分開定義:
 
-1. 從時序圖選一個時間點,harness 先送一段**正常前綴**把狀態帶到那裡
-2. 列出那個時間點有哪些程式碼在接收訊息
-3. 之後的輸入全部交給 fuzzer
+| 接收端 | 起始狀態 | 如何建立 |
+|---|---|---|
+| Server | `choices` 有兩筆(兩位玩家的選角)、`arrivedClients` 為空、已送出 `START` | 送兩則合法選角訊息,並確認收集到 `START`(已實作) |
+| Client | 已收到 `START`、已切換到遊戲場景、角色已建立、遊戲畫面 listener 已註冊、因場景切換排入的 FX 工作已執行完 | 尚未設計;`START` 送出不代表 client 已完成初始化,需要等待並確認上述條件 |
 
-### 第一個目標:雙方選完角色之後
-
-**前綴**:兩則合法選角訊息 → server 發出 `START`
-
-**這個時間點在接收訊息的程式**:
+這個狀態下在接收訊息的程式:
 
 | 接收端 | 位置 | 備註 |
 |---|---|---|
 | Server | `TestServer.onMessage` | 有 catch-all |
-| 遊戲畫面 listener | `GameSceneControllerMulti.setClient` 裡的 lambda | 主要觀察對象 |
+| 遊戲畫面 listener | `GameSceneControllerMulti.setClient` 裡的 lambda | |
 | 選角畫面 listener(殘留) | `RoleSelectController.onServerMessage` | 註冊後沒有移除,遊戲中仍然會收到每則訊息 |
 
-其他時間點(選角中、結束前)之後再考慮。
+其他起始狀態(選角中、一方已到達終點)之後再考慮。
+
+### 狀態與訊息類型的關係
+
+狀態與訊息類型是兩個不同的維度,可以一起使用:
+
+- **狀態**決定起點與要觀察的接收端
+- **訊息類型**用來準備種子(每種類型都有代表)、以及事後檢查 fuzz 是否探索到各類型的處理路徑
+
+只要 harness 不強制把輸入限制成某一種類型,變異後的訊息就能跨類型(例如座標訊息被改成帶有 `type` 欄位)。
 
 ## 5. 輸入產生方式
 
-採 **mutation-based**:提供幾則真實的正常訊息當種子(seed corpus),由 Jazzer 翻 bit、截斷、插入、拼接,模擬「被干擾的訊息」。
+採 **mutation-based**:提供正常的訊息序列當種子(seed corpus),由 Jazzer 變異內容、類型、數量與順序。
 
 種子來源:
 
@@ -96,48 +108,66 @@ Client A            Server            Client B
 
 ## 6. 判斷標準(Oracle)
 
-| 層級 | 標準 | 偵測方式 |
+| 層級 | 標準 | 偵測方式 | 狀態 |
+|---|---|---|---|
+| O1 | 未處理錯誤:例外逃出處理流程、逾時 | Jazzer 回報 | server 已啟用 |
+| O2 | 違反明確定義的狀態/輸出規則(見下表) | harness 檢查處理後的狀態與輸出 | 規則待確認,尚未實作 |
+| O3 | 狀態集合大小有上限(`choices`、`arrivedClients` 不超過玩家數) | harness 每則訊息處理後檢查 | server 已啟用 |
+
+Server 的 `onMessage` 有 `catch (Exception)`,多數例外會被吃掉,所以只看 O1 很難發現問題;O2、O3 才能觀察到「沒有當掉但行為錯誤」的情況。
+
+### O2 候選規則
+
+O2 不能用「訊息跟種子不同」判斷錯誤,因為變異後的訊息可能仍然合法(例如格式正確的 `ALL_REACHED`)。需要先確認遊戲應有的行為,寫成規則。以下是候選,**需要確認後才實作**:
+
+| 編號 | 規則 | 接收端 |
 |---|---|---|
-| O1(Miller 原版) | 不能有例外逃出處理流程、不能 hang | Jazzer 回報未捕捉例外與 timeout |
-| O2(完整性) | 跟所有種子訊息都不同的壞訊息,不應觸發狀態轉換(結束遊戲、切換場景、交換位置) | harness 記錄處理結果並自行檢查 |
-| O3(資源) | 狀態集合大小有上限(例如 `choices`、`arrivedClients`) | harness 每次處理後檢查 |
+| R1 | 起始狀態之後,server 不應再次送出 `START` | Server |
+| R2 | `ALL_REACHED` 只在起始狀態中的兩位玩家都送過 `REACH_END` 後才送出 | Server |
+| R3 | Server 轉發的訊息,格式應符合協定表(或明確定義哪些格式可以轉發) | Server |
+| R4 | 被判定為無效並拒絕的訊息,不得改變玩家位置或勝利狀態 | Client |
+| R5 | 只有格式正確的 `ALL_REACHED` 能切換到結束畫面 | Client |
 
-注意:server 的 `onMessage` 有 `catch (Exception)`,多數例外會被吃掉,所以只看 O1 幾乎找不到東西。O2、O3 需要 harness 能觀察到處理結果(見第 8 節)。
+規則違反不一定代表要修 production:記錄錯誤、忽略訊息、依規定斷線,都可能是合理反應。規則要描述「不能發生什麼」,而不是規定唯一的處理方式。
 
-O2 的「壞訊息」怎麼界定還需要細化。例如一則 mutation 後仍是合法 JSON 的 `ALL_REACHED`,觸發結束畫面是正確行為;判斷依據應該是訊息內容,不是「是否經過 mutation」。
+現有程式在設計上可能就違反部分候選規則(例如 R2 對應 H5)。實作時要決定:修 production、調整規則,或先記錄為已知問題。
 
 ## 7. 待驗證假設
 
 以下都是讀程式碼得到的推測,尚未實際觸發。
 
-| 編號 | 假設 | 位置 | 對應 oracle |
+| 編號 | 假設 | 位置 | 對應 | 驗證方式 |
+|---|---|---|---|---|
+| H1 | 用 `contains("\"type\":\"ALL_REACHED\"")` 判斷類型:任何包含這段字串的訊息(例如座標訊息的 sender 欄位)都會結束遊戲;反過來,`"type": "ALL_REACHED"`(冒號後有空格)的合法 JSON 不會被認出 | `GameSceneControllerMulti.java` 約 61、66 行 | R5 | 抽出解析邏輯即可測 |
+| H2 | try/catch 只包到 `Platform.runLater` 排程為止,lambda 在 FX thread 執行時拋出的例外不在保護範圍內 | `GameSceneControllerMulti.java` 約 78–83 行;`RoleSelectController.java` 約 70 行 | O1 | 需要 JavaFX 整合測試 |
+| H3 | 選角畫面 listener 沒移除,遊戲中收到內容為 `START` 的訊息會再切一次場景並重新 `setupGame()` | `RoleSelectController.java` 約 25、71–78 行 | R1 | 需要 listener 生命週期的整合測試 |
+| H4 | Gson 解析時可能接受 `NaN`/`Infinity`(非標準 JSON),`setX(NaN)` 不拋例外,但對手角色可能從畫面消失 | `GameSceneControllerMulti.java` 約 76–81 行 | R4 | 解析部分可單獨測;畫面影響需整合測試 |
+| H5 | `REACH_END` 不驗證 sender 是否對應實際連線;一個 client 送兩個不同 sender 就能觸發 `ALL_REACHED`。人數到 `maxPlayers` 後會清空,所以循序處理下不會無限累積 | `TestServer.java` 約 50–56 行 | R2 | Server harness 加 O2 即可測 |
+
+H5 屬於身分驗證設計問題,fuzz 能觸發,但不一定是最適合的偵測方式;記錄下來,不作為主要目標。
+
+## 8. Harness 設計
+
+### Server 端(已實作)
+
+- `new TestServer(0)` 但不呼叫 `start()`;這版 Java-WebSocket 要 `start()` 才會綁定 socket
+- 子類別覆寫 `broadcast(String)`,把輸出收集起來
+- `onMessage` 的 `WebSocket conn` 參數目前沒被使用,傳 `null`
+- 用反射讀 `choices`(private)與 `arrivedClients`(package-private)做 O3 檢查
+
+### Client 端:兩種測試範圍
+
+| 範圍 | 做法 | 能回答的問題 | 注意 |
 |---|---|---|---|
-| H1 | 用 `contains("\"type\":\"ALL_REACHED\"")` 判斷類型:任何包含這段字串的訊息(例如座標訊息的 sender 欄位)都會結束遊戲;反過來,`"type": "ALL_REACHED"`(冒號後有空格)的合法 JSON 不會被認出 | `GameSceneControllerMulti.java` 約 61、66 行 | O2 |
-| H2 | try/catch 只包到 `Platform.runLater` 排程為止,lambda 在 FX thread 執行時拋出的例外不在保護範圍內 | `GameSceneControllerMulti.java` 約 78–83 行;`RoleSelectController.java` 約 70 行 | O1 |
-| H3 | 選角畫面 listener 沒移除,遊戲中收到內容為 `START` 的訊息會再切一次場景並重新 `setupGame()` | `RoleSelectController.java` 約 25、71–78 行 | O2 |
-| H4 | Gson 解析時可能接受 `NaN`/`Infinity`(非標準 JSON),`setX(NaN)` 不拋例外,但對手角色可能從畫面消失 | `GameSceneControllerMulti.java` 約 76–81 行 | O2 |
-| H5 | `REACH_END` 不驗證 sender 是否對應實際連線;一個 client 送兩個不同 sender 就能觸發 `ALL_REACHED`。人數到 `maxPlayers` 後會清空,所以循序處理下不會無限累積 | `TestServer.java` 約 50–56 行 | O2 |
+| 經 server 的完整路徑 | 變異 client 送出的訊息 → 真實 server → 把 server 實際廣播的內容交給 client | 在威脅模型下,異常訊息能不能抵達並影響另一個 client | 只能測到 server 會轉發的內容 |
+| 直接注入 listener | 任意訊息直接交給 client listener | Client 本身的健壯性 | 發現問題後,要確認該訊息在威脅模型下是否真的能抵達 client |
 
-H5 屬於身分驗證設計問題,fuzz 能觸發但不一定是 fuzz 最適合的偵測方式;記錄下來,但不作為主要目標。
+### Client 端:需要的重構與整合測試
 
-## 8. Harness 前置工作
+兩個 listener 是寫在 controller 裡的 lambda,依賴 JavaFX(`Platform.runLater`、`SceneManager`、`ImageView`)。
 
-### Server 端
-
-這版 Java-WebSocket 要呼叫 `start()` 才會綁定 socket,所以可以:
-
-- `new TestServer(0)` 但不呼叫 `start()`
-- 寫一個子類別覆寫 `broadcast(String)`,把輸出收集起來給 oracle 檢查
-- `onMessage` 的 `WebSocket conn` 參數目前沒被使用,可以傳 `null`
-- `choices` 是 private,`arrivedClients` 是 package-private;O3 檢查需要讀到它們(放同一個 package,或加 getter)
-
-這樣測的是**真的** server 程式,不需要像現有 harness 那樣複製一份 dispatch 邏輯。
-
-### Client 端
-
-兩個 listener 是寫在 controller 裡的 lambda,而且依賴 JavaFX(`Platform.runLater`、`SceneManager`、`ImageView`)。要 fuzz,需要先把「解析 + 決定動作」抽成不碰 UI 的 method,例如回傳「切到結束畫面 / 更新位置 (x, y) / 交換位置 / 忽略」。controller 再依結果執行 UI 動作。
-
-這個重構的目的是可測性;抽出來的 method 若有修改狀態,就不是 pure function,文件與命名不要這樣稱呼。
+- **抽出解析邏輯**:把「解析 + 決定動作」抽成不碰 UI 的 method,例如回傳「切到結束畫面 / 更新位置 (x, y) / 交換位置 / 忽略」。可以測 H1 與 H4 的解析部分。抽出來的 method 若會修改狀態,就不是 pure function,命名與文件不要這樣稱呼
+- **JavaFX/listener 整合測試**:H2 涉及 `runLater` 的非同步執行,H3 涉及 listener 的生命週期,只測抽出的解析函式無法驗證。需要另外安排在 JavaFX 環境中執行的測試,並處理第 4 節列出的 client 起始狀態條件
 
 ## 9. 工具與執行
 
@@ -171,6 +201,7 @@ $env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest"
 
 - 種子與失敗輸入:`test-resources/<package>/<類別名>Inputs/<方法名>/`(`pom.xml` 已把 `test-resources/` 設為 test resources 目錄),regression 模式會重跑這裡的每個檔案。Jazzer 找到失敗輸入時實際寫到哪裡,以第一次 fuzzing 模式的輸出為準
 - Fuzz 過程產生的 corpus:專案根目錄的 `.cifuzz-corpus/`(不提交到 git)
+- `.gitattributes` 把 `test-resources/` 標成不做換行轉換,確保種子的 bytes 在各平台一致
 
 ### 相關的 `pom.xml` 設定
 
@@ -183,15 +214,13 @@ $env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest"
 |---|---|
 | 對象 | 真的 `TestServer.onMessage`;不呼叫 `start()`,不綁 port |
 | 輸入 | `byte[]` 以 UTF-8 解碼,每一行一則訊息,最多 64 則 |
-| 前綴 | 兩則選角訊息(`FAST`、`HIGH_JUMP`),並確認 server 有發出 `START` |
+| 起始狀態 | 兩則選角訊息(`FAST`、`HIGH_JUMP`),並確認 server 有發出 `START`;每次執行重建新的 server |
 | 輸出觀察 | 子類別覆寫 `broadcast(String)`,收集到 list |
-| Oracle | O1(由 Jazzer 偵測);O3:每則訊息處理後檢查 `choices`、`arrivedClients` 不超過 2(用反射讀取) |
-| 未做 | O2;`broadcast` 收集到的內容目前只用來確認前綴,還沒有拿來檢查 |
+| Oracle | O1(由 Jazzer 偵測);O3:每則訊息處理後檢查 `choices`、`arrivedClients` 不超過 2 |
+| 未做 | O2;`broadcast` 收集到的內容目前只用來確認起始狀態,還沒有拿來檢查 |
 | 雜訊抑制 | 執行時把 `System.out`/`System.err` 導向空輸出,避免 `TestServer` 每則壞訊息都印 log 拖慢速度;結束後還原 |
 
 用 `byte[]` 而不是 `String` 當參數:Jazzer 對 `byte[]` 參數使用 libFuzzer 的 mutator,種子檔的原始 bytes 就是輸入,所以種子可以直接寫成可讀的文字檔。
-
-第一版的 `JsonMessageFuzzTest`(測複製來的 dispatch,沒有前綴與 oracle)已移除。
 
 ## 10. 結果分析
 
@@ -217,29 +246,32 @@ Jazzer(底層是 libFuzzer)執行時會印出類似:
 | 項目 | 範例 |
 |---|---|
 | 日期 / commit | |
-| Harness 與版本 | 例如:server 端、遊戲畫面 listener |
-| 起始時間點(前綴) | 例如:選角完成後 |
-| 啟用的 oracle | O1 / O2 / O3 |
+| Harness 與版本 | 例如:server 端、client 經 server 路徑、client 直接注入 |
+| 起始狀態 | 例如:雙方完成選角 |
+| 啟用的 oracle 與規則 | O1 / O3 / O2(R1, R2) |
 | 種子 | 數量與來源 |
 | 執行時間 | |
 | 最終 `cov` / `ft` / `corp` / `exec/s` | |
-| 發現的問題 | 對應到哪個假設 H*,或新發現 |
+| 發現的問題 | 對應到哪個假設 H* 或規則 R*,或新發現 |
 
-Harness、前綴、oracle 或種子任一項改變,數字就不能直接跟之前比較;記錄表要標註改了什麼。
+Harness、起始狀態、oracle/規則或種子任一項改變,數字就不能直接跟之前比較;記錄表要標註改了什麼。
 
 ### 發現問題時
 
 1. 取得失敗輸入,手動重現
-2. 判斷原因:production 程式的問題,還是 harness 本身的問題(例如 oracle 寫錯、前綴不對)
-3. Production 問題:修正程式,保留失敗輸入當 regression
-4. Harness 問題:修正 harness;不要直接把那類輸入排除,除非確認它不可能在真實環境出現
-5. Jazzer 保存的失敗輸入不保證是最小化的,分析前可以先嘗試縮減
+2. 判斷原因:production 程式的問題,還是 harness 本身的問題(例如規則寫錯、起始狀態沒建立好)
+3. 確認這個輸入在威脅模型下能否抵達該接收端(尤其是直接注入 client listener 的測試)
+4. Production 問題:修正程式,保留失敗輸入當 regression
+5. Harness 問題:修正 harness;不要直接把那類輸入排除,除非確認它不可能在真實環境出現
+6. Jazzer 保存的失敗輸入不保證是最小化的,分析前可以先嘗試縮減
 
 ## 11. 執行順序
 
-1. ~~Server 端 harness:真的 `TestServer` + 覆寫 `broadcast` + 選角前綴 + O1/O3~~(已完成,regression 模式通過;種子為手寫)
+1. ~~Server 端 harness:真的 `TestServer` + 覆寫 `broadcast` + 起始狀態 + O1/O3~~(已完成,regression 模式通過;種子為手寫)
 2. 用 `ServerMessageFuzzTest` 跑 fuzzing 模式,熟悉流程與輸出,並依第 10 節記錄結果
 3. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
-4. 抽出 client 端遊戲畫面 listener 的解析邏輯,建立 harness + O2,驗證 H1、H2、H4
-5. 納入殘留的選角畫面 listener,驗證 H3
-6. 依結果決定是否擴展到其他時間點
+4. 確認 O2 候選規則,先在 server 端實作 R1–R3
+5. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
+6. 設計 client 起始狀態的建立方式,安排 JavaFX/listener 整合測試驗證 H2、H3
+7. 建立「經 server 的完整路徑」測試
+8. 依結果決定是否擴展到其他起始狀態

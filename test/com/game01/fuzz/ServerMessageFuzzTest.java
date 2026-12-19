@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * Server 端 harness：對真的 TestServer.onMessage 做 fuzz（規劃見 FUZZ_PLAN.md）。
  *
- * 時間點：雙方選完角色之後（先送兩則選角訊息當前綴）。
+ * 起始狀態：雙方完成選角（每次重建 server，先送兩則選角訊息當前綴）。
  * 輸入：每一行是一則 WebSocket 訊息。
  * Oracle：O1（例外逃出 / hang，由 Jazzer 偵測）、O3（狀態集合大小上限）。
  *
