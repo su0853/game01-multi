@@ -400,6 +400,11 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 - **補種子的方式會影響結果的意義**。在知道 F1 之後才往「雙方完成選角」的種子補選角訊息,等於把答案放進種子。所以改為新增「選角前」起始狀態,種子只放正常一局的流程(見第 4 節)
 - 檢查 corpus 與 dictionary 可以看出 fuzzer 實際探索了什麼,是判斷結果可信度的重要步驟
 
+#### 其他
+
+- `rss: 1918Mb` 接近 libFuzzer 預設記憶體上限 2048MB。JVM 本身佔用較多記憶體,目前不視為問題;之後跑更久若出現 `rss limit exhausted`,先懷疑這個上限,不一定是程式 bug
+- 輸出欄位補充:`L:` 是這筆輸入的長度;`MS:` 是使用的變異方式(例如 `EraseBytes` 刪除、`CopyPart` 複製片段、`CMP` 依比較結果替換);`DE:` 是使用的 dictionary 項目
+
 #### Run 1 之後的調整
 
 - 新增 `fullSessionMessages`(選角前起始狀態,種子為完整一局,選角訊息只在 `START` 之前)
@@ -479,11 +484,6 @@ README 的 Known issues 也有列出。
 - **`fullSessionMessages` 會很快再次觸發 F1**:Run 2 約 2 秒就觸發。Fuzzer 找到第一個問題就停止,所以在 F1 存在的情況下,這個 harness 幾乎沒有時間探索其他路徑
 - **`gameStartedMessages` 不受影響**:它的種子不含選角訊息;Run 1 跑滿 5 分鐘也沒有觸發。但它也因此測不到選角相關路徑
 - **之後若要繼續用 `fullSessionMessages` 探索其他問題**,需要讓 harness 略過 F1,例如在 harness 中忽略「`START` 之後的選角訊息」或「未知 sender 的選角訊息」。這等於在輸入或 oracle 上加限制,做之前要先決定限制的範圍,並在執行紀錄中註明
-
-#### 其他
-
-- `rss: 1918Mb` 接近 libFuzzer 預設記憶體上限 2048MB。JVM 本身佔用較多記憶體,目前不視為問題;之後跑更久若出現 `rss limit exhausted`,先懷疑這個上限,不一定是程式 bug
-- 輸出欄位補充:`L:` 是這筆輸入的長度;`MS:` 是使用的變異方式(例如 `EraseBytes` 刪除、`CopyPart` 複製片段、`CMP` 依比較結果替換);`DE:` 是使用的 dictionary 項目
 
 ## 14. 這個 fuzz 的定位
 
