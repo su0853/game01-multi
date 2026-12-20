@@ -484,3 +484,33 @@ README 的 Known issues 也有列出。
 
 - `rss: 1918Mb` 接近 libFuzzer 預設記憶體上限 2048MB。JVM 本身佔用較多記憶體,目前不視為問題;之後跑更久若出現 `rss limit exhausted`,先懷疑這個上限,不一定是程式 bug
 - 輸出欄位補充:`L:` 是這筆輸入的長度;`MS:` 是使用的變異方式(例如 `EraseBytes` 刪除、`CopyPart` 複製片段、`CMP` 依比較結果替換);`DE:` 是使用的 dictionary 項目
+
+## 14. 這個 fuzz 的定位
+
+### 範圍:unit 層級的 coverage-guided fuzzing
+
+Harness 直接呼叫 `TestServer.onMessage()`,不開 socket、不經過網路,測的是單一類別的邏輯(in-process fuzzing)。測試範圍跟 unit test 相同,差別在輸入與判斷方式:
+
+| | Unit test | 本專案的 fuzz | Miller 1988 |
+|---|---|---|---|
+| 範圍 | 單一類別/函式 | 單一類別(`TestServer`) | 整個程式 |
+| 輸入 | 人寫的固定案例 | Fuzzer 依 coverage 回饋變異產生 | 純隨機 |
+| 回饋 | 無 | 有(coverage-guided,灰箱) | 無(黑箱) |
+| 判斷標準 | 每個案例各自的預期輸出 | 對所有輸入都成立的通用規則(O1/O2/O3) | 只看 crash / hang |
+
+與 property-based testing 相近;差別是 fuzzer 會依 coverage 回饋,往沒走過的路徑產生輸入。
+
+### Bug 類型:偏向「設計之外的行為」
+
+- C/C++ 的 fuzz 有大量 bug 是記憶體錯誤(越界、use-after-free),由 sanitizer 自動偵測,不需要人定義什麼是錯
+- Java 由 JVM 管理記憶體,這類錯誤幾乎不存在。能自動偵測的只剩未捕捉例外、`StackOverflowError` / `OutOfMemoryError`、逾時(O1)
+- `TestServer` 以 `catch (Exception)` 吞掉例外,所以 O1 也很難觸發
+
+因此在這個專案,**什麼算 bug 是由 oracle 定義的**。F1 能被找到,是因為 O3 寫下了設計假設「玩家最多 `maxPlayers` 人」;若沒有 O3 與 R1,Run 2 的輸入會安靜地跑完,不會被視為問題。
+
+結論:**fuzzer 負責找輸入,oracle 負責定義錯誤。** 在 memory-safe 的語言中,oracle 的設計幾乎決定了能找到什麼,所以補齊 R2–R5(第 6 節)比延長執行時間更重要。
+
+### 往外擴大的方向
+
+- **擴大範圍**:經過真實 WebSocket 連線,或測 client 端的 JavaFX 部分(第 11 節第 9、10 步)。較接近 system 層級,但執行速度會慢很多
+- **其他 oracle 類型**:Jazzer 內建反序列化、注入類的 sanitizer,但本專案沒有使用相關 API,用處有限
