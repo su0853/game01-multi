@@ -6,7 +6,7 @@
 
 方法上稱為:**以特定狀態為起點的訊息序列 fuzzing**。兩個起始狀態的差別與選擇理由見第 4 節。
 
-目前進度:server 端兩個 harness 已完成,fuzzing 模式跑過兩次(見第 12 節);Run 2 找到的 F1 已修正,並加入 regression 種子。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
+目前進度:server 端兩個 harness 已完成,fuzzing 模式跑過三次(見第 12 節);Run 2 找到的 F1 已修正並加入 regression 種子,Run 3 確認修正後 5 分鐘內沒有再觸發。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
 
 ## 名詞
 
@@ -336,7 +336,7 @@ $env:JAZZER_FUZZ = "1"; cmd /c "mvn test -Dtest=ServerMessageFuzzTest#fullSessio
 3. ~~加入「選角前」起始狀態(`fullSessionMessages`)與 R1~~(已完成,regression 模式通過)
 4. ~~用 `fullSessionMessages` 跑 fuzzing 模式(Run 2),看 fuzzer 能否在種子不含答案的情況下觸發 F1~~(約 2 秒觸發,見第 12 節)
 5. ~~依 Run 2 結果處理 F1:修 server,或先記錄為已知問題~~(先記錄為已知問題以理解問題,之後修正;見第 12 節 Run 2 的決策)
-6. 用 fuzzing 模式重跑 `fullSessionMessages`(Run 3),確認 F1 不再觸發,並觀察修正後能探索多深
+6. ~~用 fuzzing 模式重跑 `fullSessionMessages`(Run 3),確認 F1 不再觸發,並觀察修正後能探索多深~~(5 分鐘無失敗,`cov` 停在 69;見第 12 節)
 7. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
 8. 確認其餘 O2 候選規則,在 server 端實作 R2、R3
 9. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
@@ -664,7 +664,101 @@ Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
 
 11 = `fullSessionMessages` 5 個種子 + 空輸入,加上 `gameStartedMessages` 4 個種子 + 空輸入。
 
-尚未做:用 fuzzing 模式重跑 `fullSessionMessages`(Run 3),確認 F1 不再被觸發,並觀察能探索多深。
+之後以 fuzzing 模式重跑,見 Run 3。
+
+### Run 3(2026-12-20)
+
+| 項目 | 值 |
+|---|---|
+| Commit | `af9b72b`(F1 修正後) |
+| Harness | Server 端 `ServerMessageFuzzTest#fullSessionMessages` |
+| 起始狀態 | 選角前 |
+| 啟用的 oracle | O1、O3、R1 |
+| 種子 | 5 個:原本 3 個正常流程 + 2 個 F1 regression 種子(D5);另有 Run 2 留下的 corpus 1 個 |
+| 執行時間 | 301 秒(預設 `5m`),Maven 總計 5 分 5 秒 |
+| 執行次數 | 621,320 次,約 2,064 exec/s |
+| 初始化時 | `#12 INITED cov: 61  ft: 110  corp: 5/1619b` |
+| 結束時 | `#621320 DONE cov: 69  ft: 355  corp: 86/35Kb  rss: 1919Mb` |
+| Fuzzer 回報的問題 | 無(`Tests run: 7, Failures: 0`) |
+
+`Tests run: 7` 的組成:5 個種子 + 1 個空輸入 + 1 次 fuzzing 執行。
+
+跟 Run 2 不能直接比較:程式(F1 修正)與種子(D5)都改了。
+
+#### 報告
+
+原始輸出放在 [`reports/run3/`](reports/run3/):
+
+| 檔案 | 內容 | 來源 |
+|---|---|---|
+| [`console.txt`](reports/run3/console.txt) | 完整主控台輸出(3,511 行),包含啟動時的插樁警告 | 依第 10 節的 `cmd /c "... > console.txt 2>&1"` 直接寫入,第一次完整保存 |
+| [`surefire-summary.txt`](reports/run3/surefire-summary.txt) | 測試結果摘要 | `target/surefire-reports/com.game01.fuzz.ServerMessageFuzzTest.txt` |
+
+沒有失敗,所以沒有 crash 檔。
+
+#### 解讀
+
+##### 啟動與初始化
+
+```
+INFO: Seed: 1967429011
+INFO:        1 files found in ...\.cifuzz-corpus\...\fullSessionMessages
+INFO:        5 files found in ...\target\test-classes\...\fullSessionMessages
+INFO: seed corpus: files: 11 min: 133b max: 503b total: 3275b rss: 1388Mb
+#12     INITED cov: 61 ft: 110 corp: 5/1619b exec/s: 0 rss: 1389Mb
+```
+
+- `.cifuzz-corpus` 的 1 個檔案是 Run 2 第 1 次變異收進來的輸入(445 bytes)。Fuzzer 會沿用之前的 corpus
+- 讀到 11 個輸入,初始化後只保留 5 個:沒有帶來新覆蓋的輸入不會留在 corpus
+- `cov: 61`,比 Run 2 初始化時多 1:regression 種子會走到新加的「遊戲已開始,忽略選角訊息」分支
+- 啟動時的插樁警告同樣是 21 則(見 Run 2「啟動時的插樁警告」)
+
+##### 覆蓋率增長
+
+| `cov` | 第一次達到 | 說明 |
+|---|---|---|
+| 61 | `#12`(初始化) | 種子本身 |
+| 64 | `#13` | 第 1 次變異 |
+| 66 | `#25` | |
+| 68 | `#33` | |
+| 69 | `#484` | 之後約 62 萬次都沒有再增加 |
+
+- **覆蓋率在前 500 次就到頂**,剩下約 99.9% 的執行時間 `cov` 都是 69。後段大多是 `REDUCE`(找到更短、覆蓋相同的輸入)
+- `ft` 從 110 增加到 355,表示同一批程式碼被以更多不同的方式(例如不同的執行次數組合)走過,但沒有新的程式路徑
+- 跟 Run 1 一樣,`TestServer` 本身很小,分支數有限,很快就被走完。要再往下找問題,靠的是 oracle,不是更長的執行時間
+
+##### F1 修正在 fuzzing 下的表現
+
+執行後檢查 `.cifuzz-corpus/` 的 145 個檔案:
+
+| 內容 | 檔案數 |
+|---|---|
+| 含 `"role"` | 86 |
+| 含 3 行以上的選角訊息 | **28** |
+| 含 `REACH_END` | 40 |
+| 含座標(`"x"` 與 `"y"`) | 44 |
+| 含 `SWAP_POS` | 32 |
+| 含非 JSON 的行 | 46 |
+
+- **有 28 個輸入含 3 行以上的選角訊息**,也就是 Run 2 那類會觸發 F1 的輸入。Fuzzer 仍然持續產生它們,但修正後 O3、R1 都沒有被違反。這比 regression 種子更有說服力:不只那兩個寫死的案例,fuzzer 變異出的各種變形也都通過
+- 跟 Run 1(`gameStartedMessages`,corpus 中 0 個含 `"role"`)相比,這次各類訊息都有出現,探索的範圍較完整
+
+##### Recommended dictionary
+
+- 新出現 `"START"`、`{"type":"ALL_REACHED"}`、`{"type":"SWAP_POS"}`。來源是 harness 計算 `START` 次數的 `"START".equals(b)`(`ServerMessageFuzzTest.java` 第 113 行):`b` 是 server 廣播的每則訊息,Jazzer 會記下比較的兩邊,所以 `START` 和被拿來比較的廣播內容(`ALL_REACHED`、`SWAP_POS`)都進了 dictionary。Harness 的類別也被插樁,fuzzer 因此也會從 harness 學字串。`START`、`ALL_REACHED` 是 server 送出的訊息,不是 client 送給 server 的,對探索 server 幫助有限
+- 仍然**沒有 `role`、`sender`、`x`、`y`**,跟 Run 1 的觀察一致(`obj.has()` 的欄位名稱沒被學到;原因仍是推測)
+- 有一筆是被變異過的座標訊息片段(`{"\000\000nder":"2222222222-222222","x":399.0,...}`),表示 fuzzer 會把整段訊息當作 dictionary 項目重複使用
+
+##### 判斷
+
+- **F1 已修正,在 fuzzing 下也成立**:5 分鐘、62 萬次執行,含 28 個 F1 類型的 corpus 輸入,沒有任何 oracle 違反
+- **沒有發現新問題,不代表沒有問題**:現有 oracle 只有 O1、O3、R1。第 13 節的 F2(`START` 前損壞 sender 占位)與 D4 的 `REACH_END` 問題都不會違反這三個,所以即使 fuzzer 產生了相關輸入,也不會被回報
+- `rss: 1919Mb`,跟 Run 1 一樣接近 2048MB 上限,沒有出現 `rss limit exhausted`
+
+#### 決策
+
+- 不需要修改程式或 harness
+- **下一步優先補 oracle,而不是延長執行時間**:覆蓋率在前 500 次就到頂,多跑幾小時預期只會增加 `REDUCE`。依第 11 節第 8 步,先把 `REACH_END` 的 sender 檢查等規則定義成 R2/R3,讓 fuzzer 能回報目前看不到的問題
 
 ## 13. 已知問題
 
