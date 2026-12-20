@@ -6,7 +6,7 @@
 
 方法上稱為:**以特定狀態為起點的訊息序列 fuzzing**。兩個起始狀態的差別與選擇理由見第 4 節。
 
-目前進度:server 端兩個 harness 已完成,fuzzing 模式跑過兩次(見第 12 節)。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
+目前進度:server 端兩個 harness 已完成,fuzzing 模式跑過兩次(見第 12 節);Run 2 找到的 F1 已修正,並加入 regression 種子。除第 12 節標明「已確認」的項目外,文中疑似問題都是待驗證的假設。
 
 ## 名詞
 
@@ -293,6 +293,20 @@ Jazzer(底層是 libFuzzer)執行時會印出類似:
 
 Harness、起始狀態、oracle/規則或種子任一項改變,數字就不能直接跟之前比較;記錄表要標註改了什麼。
 
+原始輸出要存檔,放在 `reports/runN/`。libFuzzer 的統計行(`#N NEW cov: ...`)只寫到主控台、不進 surefire 報告,所以執行時就要保存整段輸出。在專案根目錄執行,例如:
+
+```powershell
+New-Item -ItemType Directory -Force test\com\game01\fuzz\reports\run3
+```
+
+```powershell
+$env:JAZZER_FUZZ = "1"; cmd /c "mvn test -Dtest=ServerMessageFuzzTest#fullSessionMessages > test\com\game01\fuzz\reports\run3\console.txt 2>&1"
+```
+
+透過 `cmd /c` 轉向,是因為 libFuzzer 的統計寫在 stderr;Windows PowerShell 5.1 對 native 程式的 `2>&1` 會把每行包成錯誤物件,`Tee-Object` 也會存成 UTF-16。輸出不會顯示在畫面上,跑完再打開檔案看。
+
+執行後再複製 `target/surefire-reports/com.game01.fuzz.ServerMessageFuzzTest.txt` 與 crash 檔(若有)。Run 2 的紀錄順序(報告 → 解讀 → 決策 → 修正後驗證)可作為範本。
+
 ### 發現問題時
 
 1. 取得失敗輸入,手動重現
@@ -308,13 +322,14 @@ Harness、起始狀態、oracle/規則或種子任一項改變,數字就不能�
 2. ~~用 `ServerMessageFuzzTest` 跑 fuzzing 模式,熟悉流程與輸出,並依第 10 節記錄結果~~(Run 1,見第 12 節)
 3. ~~加入「選角前」起始狀態(`fullSessionMessages`)與 R1~~(已完成,regression 模式通過)
 4. ~~用 `fullSessionMessages` 跑 fuzzing 模式(Run 2),看 fuzzer 能否在種子不含答案的情況下觸發 F1~~(約 2 秒觸發,見第 12 節)
-5. ~~依 Run 2 結果處理 F1:修 server,或先記錄為已知問題~~(決定:記錄為已知問題,不修 server;見第 13 節)
-6. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
-7. 確認其餘 O2 候選規則,在 server 端實作 R2、R3
-8. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
-9. 設計 client 起始狀態的建立方式,安排 JavaFX/listener 整合測試驗證 H2、H3
-10. 建立「經 server 的完整路徑」測試
-11. 依結果決定是否擴展到其他起始狀態(例如一方已到達終點)
+5. ~~依 Run 2 結果處理 F1:修 server,或先記錄為已知問題~~(先記錄為已知問題以理解問題,之後修正;見第 12 節 Run 2 的決策)
+6. 用 fuzzing 模式重跑 `fullSessionMessages`(Run 3),確認 F1 不再觸發,並觀察修正後能探索多深
+7. 實際跑一局遊戲,收集種子訊息,取代或補充手寫種子
+8. 確認其餘 O2 候選規則,在 server 端實作 R2、R3
+9. 抽出 client 遊戲畫面 listener 的解析邏輯,以「直接注入」範圍測 H1、H4,並確認發現的問題在威脅模型下能否抵達
+10. 設計 client 起始狀態的建立方式,安排 JavaFX/listener 整合測試驗證 H2、H3
+11. 建立「經 server 的完整路徑」測試
+12. 依結果決定是否擴展到其他起始狀態(例如一方已到達終點)
 
 ## 12. 執行紀錄
 
@@ -427,9 +442,34 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 
 `Tests run: 5` 的組成:3 個種子 + 1 個空輸入 + 1 次 fuzzing 執行;失敗的是第 5 次(fuzzing 執行)。
 
-#### 失敗輸入
+Run 2 紀錄的順序:**報告 → 解讀 → 決策 → 修正後驗證**。
 
-存在專案根目錄的 `crash-82e23cdba1ff09531da9e57f0cfa8df750e10b91`(241 bytes,未提交到 git)。內容共 3 行:
+#### 報告
+
+原始輸出放在 [`reports/run2/`](reports/run2/):
+
+| 檔案 | 內容 | 來源 |
+|---|---|---|
+| [`console.txt`](reports/run2/console.txt) | Maven 主控台輸出的後段 | 執行後從終端機複製。前段(libFuzzer 的 `#N NEW cov: ...` 統計行)當時沒有保留 |
+| [`surefire-summary.txt`](reports/run2/surefire-summary.txt) | 測試結果摘要與失敗的 stack trace | `target/surefire-reports/com.game01.fuzz.ServerMessageFuzzTest.txt` |
+| [`crash-input.txt`](reports/run2/crash-input.txt) | 觸發失敗的完整輸入 | Jazzer 寫出的 `crash-82e23cdba1ff09531da9e57f0cfa8df750e10b91` |
+
+報告中最關鍵的一行:
+
+```
+java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2），第 2 則訊息：{"sender":"22222222-...-222222222222","role":"HIGH_22222","role":"HIGH_JUMP"}
+    at ...ServerMessageFuzzTest.checkStateBounds(ServerMessageFuzzTest.java:78)
+```
+
+從這行能讀出:哪個 oracle(O3)、違反時的狀態(`choices=3`)、第幾則訊息(第 2 則,從 0 起算)、harness 的哪個檢查(`checkStateBounds`)。
+
+注意:libFuzzer 的統計行直接寫到主控台,不會進 surefire 報告。之後的 run 要在執行時把整段主控台輸出存檔(見第 10 節),否則 `cov`、`exec/s` 等數字會遺失。
+
+#### 解讀
+
+##### 失敗輸入
+
+`crash-input.txt` 共 3 行:
 
 ```
 {"sender":"11111111-1111-1111-1111-111111111111","role":"FAST"}
@@ -437,7 +477,7 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 {"sender":"22222222-2222-2222-2222-222222222222","role":"HIGH_22222","role":"HIGH_JUMP"}
 ```
 
-#### Server 處理過程
+##### Server 處理過程
 
 | 行 | 發生什麼 | `choices` | `START` 累計 |
 |---|---|---|---|
@@ -447,7 +487,7 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 
 第 2 行同時違反 R1(`START` 送出第 2 次);harness 先檢查 O3,所以只回報 O3。
 
-#### 判斷:F1 由 fuzzer 自行觸發
+##### 判斷:F1 由 fuzzer 自行觸發
 
 - **種子不含答案**:3 個種子的選角訊息都在 `START` 之前,沒有任何種子在 `START` 之後放選角訊息
 - **Oracle 早於發現**:O3 在 Run 1 之前就已定義,不是知道 F1 之後才加的
@@ -455,35 +495,116 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 
 限制:F1 是已知問題,這次是驗證 harness 能否在不給答案的情況下觸發它,而不是發現未知問題。
 
-#### 這次多看到的問題
+##### 這次多看到的問題
 
 - **損壞的 sender 能占走玩家位置**:server 不檢查 sender 是否對應實際連線(H5 的身分驗證問題),所以一則 sender 損壞的訊息就能讓遊戲以不存在的玩家開局。這不需要惡意 client,一則異常訊息就足夠,最接近第 1 節「訊息被干擾」的情境
 - **重複欄位不被拒絕**:第 2 行有兩個 `"role"` 欄位,Gson 沒有拋例外,server 照常處理。跟這次的失敗無關,但表示 server 不會拒絕格式異常的 JSON
 
-#### 學到的事
+##### 學到的事
 
 - **很快找到代表這個 bug 很淺**。Run 1 沒找到,原因是輸入空間裡完全沒有選角訊息,而不是這個 bug 難以觸發。這說明種子涵蓋哪些訊息類型,影響比執行時間大
 - **Fuzzer 找到的路徑可能比人預想的更貼近真實情況**。人預想的是刻意攻擊(新的 sender),fuzzer 找到的是資料損壞(sender 被改壞)
 - **同一則輸入可能違反多個 oracle**,harness 只會回報第一個被檢查到的。分析時要手動確認其他 oracle 是否也被違反
 
-#### 後續
+#### 決策
 
-F1 記錄為已知問題,不修 server(見第 13 節)。
+##### D1:先記錄為已知問題,不修 server
+
+- **理由**:先弄清楚問題本身(觸發路徑、違反哪些 oracle、與 client 端的關係),再決定修法。直接修會跳過理解的步驟
+- **代價**:`fullSessionMessages` 在 F1 存在時約 2 秒就停,無法繼續探索(見第 13 節)
+- 對應 commit:`337374c`
+
+##### D2:修 server 端的 F1,client 的 listener 先不動
+
+理解問題後,先釐清 F1 與「選角畫面 listener 沒有移除」是兩個不同的問題:
+
+| | F1 | 選角 listener 沒移除(H3) |
+|---|---|---|
+| 位置 | Server:`TestServer` 的選角分支 | Client:`RoleSelectController` 第 25 行註冊後沒移除;`TestClient` 也沒有移除 listener 的方法 |
+| 問題 | 開始後仍接受選角訊息,`choices` 變大並再廣播 `START` | Client 收到第二個 `START` 時,**可能**再切一次場景 |
+| 證據 | Fuzzer 觸發,已確認 | 讀程式碼推測,未驗證 |
+
+兩者的關係:server 多送 `START`(F1),client 殘留的 listener 才有機會收到(H3)。**只修 listener 不會讓 server 停止違反 O3/R1**,而且目前沒有測試能證明 listener 的修改有效(H3 需要 JavaFX 整合測試,第 11 節第 10 步)。所以這次只修 server,H3 維持為假設。
+
+##### D3:修法是加入「已開始」狀態,不是把 `>=` 改成 `==`
+
+先試了最小的修改:只把 `if (choices.size() >= maxPlayers)` 改成 `==`。用 regression 模式跑兩個案例(輸出見 [`reports/f1-fix/attempt-equals.txt`](reports/f1-fix/attempt-equals.txt)):
+
+| 案例 | 改成 `==` 的結果 | 原因 |
+|---|---|---|
+| Run 2 的失敗輸入(真的 B 成為第三人) | **仍失敗**:O3 違反 `choices=3` | `choices.put` 在判斷之前,資料照樣寫入;只是不再送 `START` |
+| 已知 sender 在 `START` 後重送選角 | **仍失敗**:R1 違反,`START` 送出 2 次 | `put` 只覆蓋,大小仍是 2,`== 2` 成立 |
+
+結論:問題不在條件寫法,而在「開始之後根本不該處理選角訊息」。改為新增 `started` 狀態,在寫入之前就擋掉:
+
+```java
+if (obj.has("role")) {
+    if (started) {
+        // 遊戲已開始:選角已鎖定,忽略後續選角訊息(F1)
+    } else {
+        choices.put(sender, role);
+        broadcast(message);
+        if (choices.size() >= maxPlayers) {
+            started = true;     // START 只會送出一次
+            broadcast("START");
+        }
+    }
+}
+```
+
+`started` 不需要重設:目前沒有回到選角畫面的流程,`arrivedClients.clear()` 只是讓同樣兩名玩家進下一關。
+
+##### D4:修正範圍不包含的部分
+
+| 不修的部分 | 理由 | 去向 |
+|---|---|---|
+| `START` 之前,sender 損壞的訊息仍能占走玩家位置 | Server 無法分辨「sender 損壞」與「真的新玩家」;根本解法是把 sender 綁定到 WebSocket 連線(`conn`),屬於較大的設計變更,harness 也要改(目前傳入 `null`) | 已知限制,見第 13 節 F2 |
+| `REACH_END` 同樣不檢查 sender | 未知 sender 加一名真玩家就能湊滿 2 人,提早觸發 `ALL_REACHED`。O3 抓不到(集合大小沒超過 2),需要新規則 | 讀程式碼推測,未驗證;第 11 節第 8 步(R2/R3) |
+| Client 選角 listener 沒移除 | 見 D2 | H3 |
+
+##### D5:把失敗輸入加入 regression 種子
+
+`fullSessionMessages` 的種子目錄新增兩個檔案,之後每次 `mvn test` 都會檢查 F1 沒有復發:
+
+| 種子 | 內容 | 對應 |
+|---|---|---|
+| `regression_f1_run2` | Run 2 的失敗輸入,原樣複製 | O3 |
+| `regression_f1_resend` | 正常選角後,已知 sender 再送一次選角 | R1(D3 中 `==` 擋不住的案例) |
+
+影響:種子裡從此有 `START` 之後的選角訊息。之後的 fuzzing 結果不能再用「種子不含答案」來論證「fuzzer 自行發現」,Run 3 的數字也不能直接跟 Run 2 比較。
+
+#### 修正後驗證
+
+Regression 模式(`mvn test -Dtest=ServerMessageFuzzTest`)全部通過,輸出見 [`reports/f1-fix/after-fix.txt`](reports/f1-fix/after-fix.txt):
+
+```
+Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
+```
+
+11 = `fullSessionMessages` 5 個種子 + 空輸入,加上 `gameStartedMessages` 4 個種子 + 空輸入。
+
+尚未做:用 fuzzing 模式重跑 `fullSessionMessages`(Run 3),確認 F1 不再被觸發,並觀察能探索多深。
 
 ## 13. 已知問題
 
 | 編號 | 內容 | 發現方式 | 狀態 | 對應 |
 |---|---|---|---|---|
-| F1 | `TestServer` 在任何時候都接受任何 sender 的選角訊息:sender 損壞或未知的選角訊息能占走玩家位置並觸發 `START`;`START` 之後的選角訊息會讓 `choices` 超過 `maxPlayers`,並再次廣播 `START` | Run 1 前人工推測並以手寫輸入確認;Run 2 由 fuzzer 自行觸發 | 已知,**不修正** | O3、R1、H5 |
+| F1 | `START` 之後的選角訊息仍被處理:`choices` 超過 `maxPlayers`,並再次廣播 `START` | Run 1 前人工推測並以手寫輸入確認;Run 2 由 fuzzer 自行觸發 | **已修正**(新增 `started` 狀態,見第 12 節 Run 2 的 D3);有 regression 種子 | O3、R1 |
+| F2 | `START` 之前,sender 損壞或未知的選角訊息能占走玩家位置並觸發 `START`;真正的玩家之後被忽略 | Run 2 解讀時發現(F1 修正前,同一輸入會讓真玩家成為第三人) | 已知限制,**不修正**:需把 sender 綁定到連線,屬設計變更(見 D4) | H5 |
 
 README 的 Known issues 也有列出。
 
-### 不修正對 fuzz 的影響
+### F1 修正前,不修正對 fuzz 的影響(D1 期間,已結束)
 
-- **失敗輸入不加入 regression**:`crash-82e23cd...` 留在本機,不搬進種子目錄,否則 `mvn test` 會一直失敗。完整內容已記錄在第 12 節 Run 2,可以手動重現
-- **`fullSessionMessages` 會很快再次觸發 F1**:Run 2 約 2 秒就觸發。Fuzzer 找到第一個問題就停止,所以在 F1 存在的情況下,這個 harness 幾乎沒有時間探索其他路徑
-- **`gameStartedMessages` 不受影響**:它的種子不含選角訊息;Run 1 跑滿 5 分鐘也沒有觸發。但它也因此測不到選角相關路徑
-- **之後若要繼續用 `fullSessionMessages` 探索其他問題**,需要讓 harness 略過 F1,例如在 harness 中忽略「`START` 之後的選角訊息」或「未知 sender 的選角訊息」。這等於在輸入或 oracle 上加限制,做之前要先決定限制的範圍,並在執行紀錄中註明
+- 失敗輸入不加入 regression,否則 `mvn test` 會一直失敗
+- `fullSessionMessages` 約 2 秒就再次觸發 F1,幾乎沒有時間探索其他路徑
+- 要繼續探索,只能讓 harness 略過 F1,等於在輸入或 oracle 上加限制
+
+修正後這些限制都解除:失敗輸入已加入 regression 種子(D5),harness 不需要略過任何行為。
+
+### F2 對 fuzz 的影響
+
+F2 不會觸發現有 oracle:修正後,損壞的 sender 占位時,真正的玩家被忽略,`choices` 維持 2、`START` 只有一次。所以 F2 不會擋住 fuzzing,但也不會被回報。要偵測它需要新的規則,例如「`choices` 中的 sender 必須對應實際連線」,這得先做 D4 的設計變更。
 
 ## 14. 這個 fuzz 的定位
 
@@ -512,5 +633,5 @@ Harness 直接呼叫 `TestServer.onMessage()`,不開 socket、不經過網路,�
 
 ### 往外擴大的方向
 
-- **擴大範圍**:經過真實 WebSocket 連線,或測 client 端的 JavaFX 部分(第 11 節第 9、10 步)。較接近 system 層級,但執行速度會慢很多
+- **擴大範圍**:經過真實 WebSocket 連線,或測 client 端的 JavaFX 部分(第 11 節第 10、11 步)。較接近 system 層級,但執行速度會慢很多
 - **其他 oracle 類型**:Jazzer 內建反序列化、注入類的 sanitizer,但本專案沒有使用相關 API,用處有限

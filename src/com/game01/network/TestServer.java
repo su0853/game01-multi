@@ -16,6 +16,7 @@ public class TestServer extends WebSocketServer {
     private final Map<String,String> choices = new ConcurrentHashMap<>();
     private final int maxPlayers = 2;
     Set<String> arrivedClients = new HashSet<>();
+    private volatile boolean started = false; // 雙方選角完成、已送出 START
 
     public TestServer(int port) {
         super(new InetSocketAddress(port));
@@ -34,12 +35,18 @@ public class TestServer extends WebSocketServer {
                 JsonObject obj = JsonParser.parseString(message).getAsJsonObject();
                 if (obj.has("role")) {
                     // 選角訊息
-                    String sender = obj.get("sender").getAsString();
-                    String role = obj.get("role").getAsString();
-                    choices.put(sender, role);
-                    broadcast(message); // 廣播選角訊息給所有人
-                    if (choices.size() >= maxPlayers) {
-                        broadcast("START");
+                    if (started) {
+                        // 遊戲已開始:選角已鎖定,忽略後續選角訊息(F1)
+                        System.out.println("⚠️ 遊戲已開始,忽略選角訊息: " + message);
+                    } else {
+                        String sender = obj.get("sender").getAsString();
+                        String role = obj.get("role").getAsString();
+                        choices.put(sender, role);
+                        broadcast(message); // 廣播選角訊息給所有人
+                        if (choices.size() >= maxPlayers) {
+                            started = true; // START 只會送出一次
+                            broadcast("START");
+                        }
                     }
                 } else if (obj.has("x") && obj.has("y")) {
                     // 位置同步訊息

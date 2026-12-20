@@ -1,0 +1,34 @@
+
+[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 2.589 s <<< FAILURE! -- in com.game01.fuzz.ServerMessageFuzzTest
+[ERROR] com.game01.fuzz.ServerMessageFuzzTest.fullSessionMessages(byte[])[5] -- Time elapsed: 0.070 s <<< FAILURE!
+java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2），第 2 則訊息：{"sender":"22222222-2222-2222-2222-222222222222","role":"HIGH_22222","role":"HIGH_JUMP"}
+        at com.game01.fuzz.ServerMessageFuzzTest.checkStateBounds(ServerMessageFuzzTest.java:78)
+        at com.game01.fuzz.ServerMessageFuzzTest.run(ServerMessageFuzzTest.java:65)
+        at com.game01.fuzz.ServerMessageFuzzTest.fullSessionMessages(ServerMessageFuzzTest.java:40)
+
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   ServerMessageFuzzTest.fullSessionMessages:40->run:65->checkStateBounds:78 O3 違反：choices=3, arrivedClients=0（上限 2），第 2 則訊息：{"sender":"22222222-2222-2222-2222-222222222222","role":"HIGH_22222","role":"HIGH_JUMP"}
+[INFO] 
+[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  4.483 s
+[INFO] Finished at: 2026-12-19T23:52:02+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test (default-test) on project game01-multi: There are test failures.
+[ERROR] 
+[ERROR] Please refer to C:\Users\su227\eclipse-workspace\game01\target\surefire-reports for the individual test results.
+[ERROR] Please refer to dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+PS C:\Users\su227\eclipse-workspace\game01>

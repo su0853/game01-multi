@@ -1,0 +1,10 @@
+-------------------------------------------------------------------------------
+Test set: com.game01.fuzz.ServerMessageFuzzTest
+-------------------------------------------------------------------------------
+Tests run: 5, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 2.589 s <<< FAILURE! -- in com.game01.fuzz.ServerMessageFuzzTest
+com.game01.fuzz.ServerMessageFuzzTest.fullSessionMessages(byte[])[5] -- Time elapsed: 0.070 s <<< FAILURE!
+java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2），第 2 則訊息：{"sender":"22222222-2222-2222-2222-222222222222","role":"HIGH_22222","role":"HIGH_JUMP"}
+	at com.game01.fuzz.ServerMessageFuzzTest.checkStateBounds(ServerMessageFuzzTest.java:78)
+	at com.game01.fuzz.ServerMessageFuzzTest.run(ServerMessageFuzzTest.java:65)
+	at com.game01.fuzz.ServerMessageFuzzTest.fullSessionMessages(ServerMessageFuzzTest.java:40)
+
