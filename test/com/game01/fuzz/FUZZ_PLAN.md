@@ -465,7 +465,7 @@ Run 2 紀錄的順序:**報告 → 解讀 → 決策 → 修正後驗證**。
 
 | 檔案 | 內容 | 來源 |
 |---|---|---|
-| [`console.txt`](reports/run2/console.txt) | 主控台輸出,從 libFuzzer 啟動到 Maven 結束 | 從 VSCode 終端機複製。最初只複製了後段(從 `[ERROR] Tests run` 開始),之後往上捲動補回完整內容;更前面的 Jazzer hook 載入與插樁訊息未包含,在 surefire XML 的 system-err 中 |
+| [`console.txt`](reports/run2/console.txt) | 主控台輸出,從 libFuzzer 啟動到 Maven 結束 | 從 VSCode 終端機複製。最初只複製了後段(從 `[ERROR] Tests run` 開始),之後往上捲動補回 libFuzzer 啟動之後的內容。更前面的啟動訊息已被終端機的捲動上限移除,Run 2 的 surefire XML 也已被之後的 regression 執行覆蓋;啟動訊息內容見下方「啟動時的插樁警告」 |
 | [`surefire-summary.txt`](reports/run2/surefire-summary.txt) | 測試結果摘要與失敗的 stack trace | `target/surefire-reports/com.game01.fuzz.ServerMessageFuzzTest.txt` |
 | [`crash-input.txt`](reports/run2/crash-input.txt) | 觸發失敗的完整輸入 | Jazzer 寫出的 `crash-82e23cdba1ff09531da9e57f0cfa8df750e10b91` |
 
@@ -479,6 +479,15 @@ java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2）�
 從這行能讀出:哪個 oracle(O3)、違反時的狀態(`choices=3`)、第幾則訊息(第 2 則,從 0 起算)、harness 的哪個檢查(`checkStateBounds`)。
 
 注意:libFuzzer 的統計行直接寫到主控台,不會進 surefire 報告。這次差點遺失,之後的 run 要在執行時把整段主控台輸出存檔(見第 10 節)。
+
+##### 啟動時的插樁警告
+
+libFuzzer 啟動前,主控台會先印出約 2,000 行,大多是 stack trace(`at org.junit.platform...`)。終端機的捲動上限因此把更早的內容移除。以修正後同樣設定的 regression 執行對照,這段內容是:
+
+- Jazzer 載入 hook 與 sanitizer 的 `INFO: Loaded N hooks from ...`,以及 `INFO: Instrumented com.game01.network.TestServer` 等專案類別的插樁訊息(**專案類別插樁成功**)
+- 21 則 `WARN: Failed to instrument java/util/regex/Pattern...`(另有 `Matcher`、`ProcessBuilder` 各 1 則),原因是 `Unsupported class file major version 67`,每則後面接一長串 stack trace
+
+Major version 67 是 Java 23(本機為 23.0.2)。Jazzer 0.22.1 內建的 ASM 讀不了 Java 23 的 JDK 類別,所以無法在正規表示式與 `ProcessBuilder` 上掛 hook,相關的 sanitizer(regex 注入、命令注入等)不會生效。本專案沒有使用這些 API,**不影響這次的結果**;但若之後的 harness 涉及正規表示式,要記得這個限制,或改用 Jazzer 支援的 JDK 版本執行。
 
 #### 解讀
 
