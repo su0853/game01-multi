@@ -263,10 +263,23 @@ $env:JAZZER_FUZZ = "1"; mvn test "-Dtest=ServerMessageFuzzTest#fullSessionMessag
 
 ### 輸出欄位
 
-Jazzer(底層是 libFuzzer)執行時會印出類似:
+Jazzer(底層是 libFuzzer)執行時會印出類似下面的行(數字只是格式示意,不是實際結果;實際輸出見 [`reports/run2/console.txt`](reports/run2/console.txt)):
 ```
 #12345  NEW    cov: 85 ft: 142 corp: 23/456b exec/s: 1200 rss: 180Mb
 ```
+
+完整的主控台輸出分成幾段,每段能回答不同的問題:
+
+| 段落 | 代表性的行 | 能回答 |
+|---|---|---|
+| 啟動 | `INFO: Seed: ...`、`N files found in ...`、`seed corpus: files: ...` | 讀到哪些種子與舊 corpus;這次的隨機種子 |
+| 初始化 | `#N INITED cov: ... corp: ...` | 種子本身覆蓋多少 |
+| 探索 | `#N NEW / REDUCE cov: ... MS: ...` | 覆蓋怎麼增長、用了哪些變異 |
+| 找到問題時 | 例外訊息、`MS: ...; base unit: <sha1>`、輸入的十六進位/跳脫字串/Base64、`Test unit written to crash-...` | 失敗輸入從哪個輸入、經過哪些變異而來 |
+| 結束 | `Done N runs in S second(s)`;跑滿時間時另有 recommended dictionary | 總執行次數;fuzzer 從比較運算學到的字串 |
+| Maven 結尾 | `Tests run: ...`、`BUILD SUCCESS / FAILURE` | 哪個 invocation 失敗 |
+
+`base unit` 是被變異的那個輸入的 SHA-1,可以對種子檔與 `.cifuzz-corpus/` 裡的檔案計算 SHA-1 來對照(corpus 檔名本身就是 SHA-1)。
 
 | 欄位 | 意義 |
 |---|---|
@@ -436,8 +449,10 @@ Server 沒有「遊戲已開始」的狀態,也不檢查 sender 是否為前綴�
 | 起始狀態 | 選角前(server 剛建立,無前綴) |
 | 啟用的 oracle | O1、O3、R1 |
 | 種子 | 3 個,依 client 程式碼手寫的正常一局流程;選角訊息只出現在 `START` 之前 |
-| 執行時間 | 測試約 2.6 秒(Maven 總計約 4.5 秒)後找到問題並停止 |
-| `cov` / `ft` / `corp` / `exec/s` | 未記錄(找到問題後立即停止,輸出未保留) |
+| 執行時間 | 測試約 2.6 秒(Maven 總計約 4.5 秒),但 fuzzing 本身不到 1 秒(`Done 9 runs in 0 second(s)`);其餘是 JVM 啟動與插樁 |
+| 執行次數 | 共 9 次:初始化跑種子 7 次(`#7 INITED`),之後第 2 次變異(`#9`)就失敗 |
+| 初始化時 | `cov: 60  ft: 102  corp: 3/977b  rss: 1357Mb` |
+| 失敗前 | `#8 NEW cov: 60 ft: 106 corp: 4/1422b`(只多了 1 個輸入) |
 | Fuzzer 回報的問題 | O3 違反:`choices=3`,發生在第 2 則訊息 |
 
 `Tests run: 5` 的組成:3 個種子 + 1 個空輸入 + 1 次 fuzzing 執行;失敗的是第 5 次(fuzzing 執行)。
@@ -450,7 +465,7 @@ Run 2 紀錄的順序:**報告 → 解讀 → 決策 → 修正後驗證**。
 
 | 檔案 | 內容 | 來源 |
 |---|---|---|
-| [`console.txt`](reports/run2/console.txt) | Maven 主控台輸出的後段 | 執行後從終端機複製。前段(libFuzzer 的 `#N NEW cov: ...` 統計行)當時沒有保留 |
+| [`console.txt`](reports/run2/console.txt) | 主控台輸出,從 libFuzzer 啟動到 Maven 結束 | 從 VSCode 終端機複製。最初只複製了後段(從 `[ERROR] Tests run` 開始),之後往上捲動補回完整內容;更前面的 Jazzer hook 載入與插樁訊息未包含,在 surefire XML 的 system-err 中 |
 | [`surefire-summary.txt`](reports/run2/surefire-summary.txt) | 測試結果摘要與失敗的 stack trace | `target/surefire-reports/com.game01.fuzz.ServerMessageFuzzTest.txt` |
 | [`crash-input.txt`](reports/run2/crash-input.txt) | 觸發失敗的完整輸入 | Jazzer 寫出的 `crash-82e23cdba1ff09531da9e57f0cfa8df750e10b91` |
 
@@ -463,9 +478,64 @@ java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2）�
 
 從這行能讀出:哪個 oracle(O3)、違反時的狀態(`choices=3`)、第幾則訊息(第 2 則,從 0 起算)、harness 的哪個檢查(`checkStateBounds`)。
 
-注意:libFuzzer 的統計行直接寫到主控台,不會進 surefire 報告。之後的 run 要在執行時把整段主控台輸出存檔(見第 10 節),否則 `cov`、`exec/s` 等數字會遺失。
+注意:libFuzzer 的統計行直接寫到主控台,不會進 surefire 報告。這次差點遺失,之後的 run 要在執行時把整段主控台輸出存檔(見第 10 節)。
 
 #### 解讀
+
+##### 主控台輸出逐段解讀
+
+**啟動與種子載入**
+
+```
+INFO: Seed: 234487147
+INFO:        0 files found in ...\.cifuzz-corpus\...\fullSessionMessages
+INFO:        3 files found in ...\target\test-classes\...\fullSessionMessages
+INFO:        3 files found in ...\Temp\jazzer-java-seeds7247916210477416480
+INFO: seed corpus: files: 6 min: 133b max: 503b total: 1954b rss: 1357Mb
+```
+
+- `Seed: 234487147`:這次變異所用的隨機種子(跟「種子輸入」不同)。libFuzzer 可以用同一個值讓變異順序重現;Jazzer JUnit 模式要怎麼指定還沒確認
+- `.cifuzz-corpus` 是 0 個:這是 `fullSessionMessages` 第一次 fuzzing,沒有之前留下的 corpus
+- 種子讀到 6 個,但 Temp 目錄那 3 個是 Jazzer 複製出來的同一批種子。`min: 133b` 是 `roles_only`、`max: 503b` 是 `full_game`
+
+**初始化**
+
+```
+#7      INITED cov: 60 ft: 102 corp: 3/977b exec/s: 0 rss: 1357Mb
+```
+
+- `corp: 3/977b`:去掉重複後剩 3 個種子,133 + 503 + 341 = 977 bytes,剛好是 3 個種子檔的大小
+- `cov: 60`:光是正常一局的種子就覆蓋了 60 個 edge。Run 1 跑了 5 分鐘,最後也是 `cov: 60`(harness 不同,只能粗略比較)
+
+**變異**
+
+```
+#8      NEW    cov: 60 ft: 106 corp: 4/1422b lim: 503 exec/s: 0 rss: 1357Mb L: 445/503 MS: 2 EraseBytes-Custom-
+```
+
+第 1 次變異:刪掉一段(`EraseBytes`),`cov` 沒變、`ft` 多了 4,所以被收進 corpus。這個輸入就是 `.cifuzz-corpus/.../fullSessionMessages/` 裡唯一的檔案(445 bytes)。
+
+**失敗**
+
+```
+MS: 2 CopyPart-Custom-; base unit: fe21367953e3eaedc6253b58c5c02f4c1611c21e
+```
+
+- `base unit` 是被拿來變異的那個輸入的 SHA-1。對種子檔計算 SHA-1 後,`fe21367...` 是 **`roles_only`**(只有 A、B 兩則正常選角訊息)
+- `MS: 2 CopyPart`:做了 2 次「把輸入的一段複製到另一個位置」。把 `roles_only` 和失敗輸入做 diff,正好是兩段插入:
+
+| 次序 | 插入位置 | 插入內容 | 效果 |
+|---|---|---|---|
+| 1 | 第 1 行 sender 中間 | `1-1111-...-111111111111","role":"FAST"}⏎{"sender":"22222222-2222-2222-2222-2222222` | 原本的兩行變成三行:多出一則 sender 為「B 的前段 + A 的後段」的選角訊息 |
+| 2 | B 那行的 `role` 值中間 | `22222","role":"HIGH_` | B 那行多了一個重複的 `"role"` 欄位(跟失敗無關) |
+
+- 接著的十六進位、跳脫字串、`Base64:` 三行是同一個失敗輸入的三種寫法
+- `Test unit written to ...crash-82e23...`:失敗輸入的存檔位置
+- `Done 9 runs in 0 second(s)`:總共只執行了 9 次
+
+**覆蓋率沒有引導到這個 bug**
+
+失敗輸入走的程式路徑跟正常選角一樣(都是 `if (obj.has("role"))` 分支),沒有新的 edge,只是**狀態不同**(第三次進入這個分支時 `choices` 已經有 2 人)。所以 coverage 回饋沒有「帶」fuzzer 找到它;是種子裡已經有兩則選角訊息,`CopyPart` 很容易複製出第三則。這也說明為什麼 oracle(O3)在這個專案很重要:**coverage 看的是程式碼路徑,F1 是狀態錯誤**,只有 oracle 檢查得到(見第 14 節)。
 
 ##### 失敗輸入
 
@@ -482,7 +552,7 @@ java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2）�
 | 行 | 發生什麼 | `choices` | `START` 累計 |
 |---|---|---|---|
 | 0 | 玩家 A 正常選角 | 1 | 0 |
-| 1 | **sender 被變異**:B 的 UUID 後半段被換成 A 的片段,成為不存在的玩家;server 照樣接受 | 2 | 1 |
+| 1 | **`CopyPart` 複製出來的一則**:sender 是 B 的前段 + A 的後段,成為不存在的玩家;server 照樣接受 | 2 | 1 |
 | 2 | 真正的 B(`2222...2222`)送來選角,兩個位置已被占用,B 成為第三個玩家 | **3 → O3 違反** | 2 |
 
 第 2 行同時違反 R1(`START` 送出第 2 次);harness 先檢查 O3,所以只回報 O3。
@@ -490,6 +560,7 @@ java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2）�
 ##### 判斷:F1 由 fuzzer 自行觸發
 
 - **種子不含答案**:3 個種子的選角訊息都在 `START` 之前,沒有任何種子在 `START` 之後放選角訊息
+- **有直接證據**:`base unit` 指向 `roles_only`,diff 結果與 `MS: 2 CopyPart` 吻合,失敗輸入確實是 fuzzer 從正常種子變異出來的,不是推測
 - **Oracle 早於發現**:O3 在 Run 1 之前就已定義,不是知道 F1 之後才加的
 - **觸發路徑不是預先設想的**:原本設想的 F1 是「遊戲開始後,新的 sender 送選角訊息」。Fuzzer 找到的是「一則 sender 損壞的選角訊息先占走玩家位置並觸發 `START`,真正的玩家之後被當成第三人」
 
@@ -502,7 +573,8 @@ java.lang.AssertionError: O3 違反：choices=3, arrivedClients=0（上限 2）�
 
 ##### 學到的事
 
-- **很快找到代表這個 bug 很淺**。Run 1 沒找到,原因是輸入空間裡完全沒有選角訊息,而不是這個 bug 難以觸發。這說明種子涵蓋哪些訊息類型,影響比執行時間大
+- **很快找到代表這個 bug 很淺**:第 2 次變異就觸發。Run 1 沒找到,原因是輸入空間裡完全沒有選角訊息,而不是這個 bug 難以觸發。這說明種子涵蓋哪些訊息類型,影響比執行時間大
+- **完整的主控台輸出才能證明變異來源**:最初只保存了結尾,只能從輸入內容推測;補回 `MS:` 與 `base unit` 後才能確認是哪個種子、經過哪些變異
 - **Fuzzer 找到的路徑可能比人預想的更貼近真實情況**。人預想的是刻意攻擊(新的 sender),fuzzer 找到的是資料損壞(sender 被改壞)
 - **同一則輸入可能違反多個 oracle**,harness 只會回報第一個被檢查到的。分析時要手動確認其他 oracle 是否也被違反
 
